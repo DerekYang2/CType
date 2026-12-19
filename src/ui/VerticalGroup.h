@@ -13,6 +13,7 @@ public:
     void draw() override;
     void draw_hint() override;
     void set_pos(float x2, float y2) override;
+    void relayout(float new_cx, float new_top_y);
     float get_width() override;
     float get_height() override;
 };

@@ -11,11 +11,13 @@ InputBox::InputBox(float x, float y, float width, float height, string default_t
     outer_rect = Rectangle(x - padding, y - padding, width + 2 * padding, height + 2 * padding);
     font_size = MeasureFontSize("|", 1000, rect.height);
     active = false;
-    active_frames = 0;
-    invalid_frames = 0;
+    last_active_time = -10.0;
+    invalid_until_time = -10.0;
     text_idx = (int)text.size() - 1;
-    left_frames = 0;
-    right_frames = 0;
+    left_next_repeat_time = 0.0;
+    right_next_repeat_time = 0.0;
+    left_held = false;
+    right_held = false;
     // space between chars
     spacing_x = MeasureTextEx("ab", font_size).x - MeasureTextEx("b", font_size).x - MeasureTextEx("a", font_size).x;
     // selection to none
@@ -134,7 +136,7 @@ void InputBox::focus()
 
 void InputBox::update()
 {
-    if (invalid_frames > 0) invalid_frames--;
+    const double now = GetTime();
     bool colliding = CheckCollisionPointRec(mouse, rect);
     if (colliding)
         set_cursor(MOUSE_CURSOR_IBEAM);
@@ -145,6 +147,7 @@ void InputBox::update()
         if (colliding && IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
         {
             active = true;
+            last_active_time = now;
         }
     }
     if (active)
@@ -159,21 +162,50 @@ void InputBox::update()
             return;
         }
         
-        left_frames = IsKeyDown(KEY_LEFT) ? left_frames + 1 : 0;
-        right_frames = IsKeyDown(KEY_RIGHT) ? right_frames + 1 : 0;
-        
-        // HANDlE LEFT OR RIGHT KEY PRESS 
-        if ((IsKeyPressed(KEY_LEFT) || left_frames > 30) && text_idx >= 0)
-        {
-            active_frames = 30;
-            text_idx--;
-        }
-
-        if ((IsKeyPressed(KEY_RIGHT) || right_frames > 30) && text_idx < (int)text.size() - 1)
-        {
-            active_frames = 30;
-            text_idx++;
-        }
+        // HANDLE LEFT OR RIGHT KEY PRESS (exact wall-clock 0.5s hold delay + 60/sec repeat)
+        auto step_arrow = [&](int key, bool& held, double& next_rep, int delta) {
+            if (IsKeyPressed(key))
+            {
+                held = true;
+                next_rep = now + 0.5;
+                int next_idx = text_idx + delta;
+                if (next_idx >= -1 && next_idx < (int)text.size())
+                {
+                    last_active_time = now;
+                    text_idx = next_idx;
+                    select_start = select_end = text_idx;
+                }
+            } else if (IsKeyDown(key))
+            {
+                if (!held)
+                {
+                    held = true;
+                    next_rep = now + 0.5;
+                } else if (now >= next_rep)
+                {
+                    int ticks = 0;
+                    while (now >= next_rep && ticks < 4)
+                    {
+                        next_rep += (1.0 / 60.0);
+                        int next_idx = text_idx + delta;
+                        if (next_idx >= -1 && next_idx < (int)text.size())
+                        {
+                            last_active_time = now;
+                            text_idx = next_idx;
+                            select_start = select_end = text_idx;
+                        }
+                        ticks++;
+                    }
+                    if (now >= next_rep)
+                        next_rep = now + (1.0 / 60.0);
+                }
+            } else
+            {
+                held = false;
+            }
+        };
+        step_arrow(KEY_LEFT, left_held, left_next_repeat_time, -1);
+        step_arrow(KEY_RIGHT, right_held, right_next_repeat_time, 1);
 
         // HANDLE CARET CLICK
         // update char measurements
@@ -184,7 +216,7 @@ void InputBox::update()
         int cur_idx = get_index(mouse.x);
         if (IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
         {
-            active_frames = 30;
+            last_active_time = now;
             // search index (floor) 
             text_idx = cur_idx;
             select_start = text_idx;
@@ -194,58 +226,119 @@ void InputBox::update()
         if (selecting)
         {
             select_end = cur_idx;
-            if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+            if (!IsMouseButtonDown(MOUSE_LEFT_BUTTON))
             {
                 selecting = false;
             }
         }
-        // UPDATE ACTIVE FRAMES
-        active_frames--;
-        if (active_frames < -60) active_frames = -1;  // prevent overflow
-        
     }
+}
+
+void InputBox::update_keyboard()
+{
+    if (!active) return;
+    const double now = GetTime();
+    if (!IsMouseButtonDown(MOUSE_LEFT_BUTTON))
+        selecting = false;
+    if (IsKeyPressed(KEY_ENTER))
+    {
+        active = false;
+        unfocus();
+        return;
+    }
+
+    auto step_arrow = [&](int key, bool& held, double& next_rep, int delta) {
+        if (IsKeyPressed(key))
+        {
+            held = true;
+            next_rep = now + 0.5;
+            int next_idx = text_idx + delta;
+            if (next_idx >= -1 && next_idx < (int)text.size())
+            {
+                last_active_time = now;
+                text_idx = next_idx;
+                select_start = select_end = text_idx;
+            }
+        } else if (IsKeyDown(key))
+        {
+            if (!held)
+            {
+                held = true;
+                next_rep = now + 0.5;
+            } else if (now >= next_rep)
+            {
+                int ticks = 0;
+                while (now >= next_rep && ticks < 4)
+                {
+                    next_rep += (1.0 / 60.0);
+                    int next_idx = text_idx + delta;
+                    if (next_idx >= -1 && next_idx < (int)text.size())
+                    {
+                        last_active_time = now;
+                        text_idx = next_idx;
+                        select_start = select_end = text_idx;
+                    }
+                    ticks++;
+                }
+                if (now >= next_rep)
+                    next_rep = now + (1.0 / 60.0);
+            }
+        } else
+        {
+            held = false;
+        }
+    };
+    step_arrow(KEY_LEFT, left_held, left_next_repeat_time, -1);
+    step_arrow(KEY_RIGHT, right_held, right_next_repeat_time, 1);
 }
 
 void InputBox::draw()
 {
     if (active)
     {
+        const double now = GetTime();
+        const double invalid_rem = invalid_until_time - now;
         float offset_x = 0;
-        if (invalid_frames > 0)
-            offset_x = 0.2f * (15 - invalid_frames) * sin(2 * (15 - invalid_frames)) + sin(GetTime() * 90);
+        if (invalid_rem > 0.0)
+        {
+            float elapsed_60 = (float)((0.25 - invalid_rem) * 60.0);
+            offset_x = 0.2f * elapsed_60 * sin(2.f * elapsed_60) + sin(now * 90);
+        }
         rect.x += offset_x, outer_rect.x += offset_x;
         
         DrawRectangleRounded(outer_rect, 0.3f, 7, theme.sub_alt);
         // DRAW OUTLINE
-        DrawRectangleRoundedLines(outer_rect, 0.3f, 9, 2, invalid_frames > 0 ? theme.error : theme.main);
+        DrawRectangleRoundedLines(outer_rect, 0.3f, 9, 2, invalid_rem > 0.0 ? theme.error : theme.main);
 
-        // DRAW SELECTION
-        float x_left = rect.x;
-        float select_width = 0;
-        int select_l = min(select_start, select_end), select_r = max(select_start, select_end);
-        for (int i = 0; i <= select_l; i++)
+        // DRAW SELECTION (strictly bounded and skipped when collapsed)
+        int max_idx = (int)text.size() - 1;
+        int select_l = clamp(min(select_start, select_end), -1, max_idx);
+        int select_r = clamp(max(select_start, select_end), -1, max_idx);
+        if (select_l < select_r)
         {
-            x_left += MeasureTextEx(string(1, text[i]), font_size).x + spacing_x;
+            float x_left = rect.x;
+            float select_width = 0;
+            for (int i = 0; i <= select_l; i++)
+                x_left += MeasureTextEx(string(1, text[i]), font_size).x + spacing_x;
+            for (int i = select_l + 1; i <= select_r; i++)
+                select_width += MeasureTextEx(string(1, text[i]), font_size).x + spacing_x;
+            DrawRectangleAlign(x_left, rect.y + rect.height, select_width, rect.height, theme.main, LEFT, BOTTOM);
         }
-        for (int i = select_l + 1; i <= select_r; i++)
-        {
-            select_width += MeasureTextEx(string(1, text[i]), font_size).x + spacing_x;
-        }
-
-        DrawRectangleAlign(x_left, rect.y + rect.height, select_width, rect.height, theme.main, LEFT, BOTTOM);
 
         // DRAW TEXT
-        x_left = rect.x;
-        for (int i = 0; i < text.size(); i++)
+        float x_left = rect.x;
+        for (int i = 0; i < (int)text.size(); i++)
         {
-            Color text_col = (select_l < i && i <= select_r) ? theme.background : theme.main;
+            Color text_col = (select_l < select_r && select_l < i && i <= select_r) ? theme.background : theme.main;
             string char_str = string(1, text[i]);
             DrawTextAlign(char_str, x_left, rect.y + rect.height, font_size, text_col, LEFT, BOTTOM);
             x_left += MeasureTextEx(char_str, font_size).x + spacing_x;
         }
         
-        // DRAW CURSOR
-        if (select_l == select_r && (active_frames > 0 || (-active_frames/30) & 1))  // if active or Inactive, blink half of the time
+        // DRAW CURSOR (exact 0.5s steady after input, then 1 Hz blink)
+        double since_active = now - last_active_time;
+        bool cursor_on = (since_active < 0.5) || ((((int)floor((since_active - 0.5) * 2.0)) & 1) != 0);
+        if (select_l == select_r && cursor_on)
         {
             float cursor_x = rect.x + MeasureTextEx(substrI(text, 0, text_idx), font_size).x;
             DrawRectangleRoundedAlign(Rectangle(cursor_x, rect.y + rect.height, 3, rect.height), 0.8f, 4, theme.caret, LEFT, BOTTOM);
@@ -339,22 +432,23 @@ void InputBox::pop_char()
 {
     if (active)
     {
-        active_frames = 30;
+        last_active_time = GetTime();
         if (select_start != select_end)  // current selection
         {
             int select_l = min(select_start, select_end), select_r = max(select_start, select_end);
             string before = (select_l >= 0) ? substrI(text, 0, select_l) : "";
-            string after = (select_r + 1 < text.size()) ? text.substr(select_r + 1) : "";
+            string after = (select_r + 1 < (int)text.size()) ? text.substr(select_r + 1) : "";
             text = before + after;
             text_idx = select_l;
             
             selecting = false;
-            select_start = select_end = -1;
+            select_start = select_end = text_idx;
         } else if (text_idx >= 0) // text idx can become -1
         {
-            string after_text = (text_idx + 1 < text.size()) ? text.substr(text_idx + 1) : "";
+            string after_text = (text_idx + 1 < (int)text.size()) ? text.substr(text_idx + 1) : "";
             text = substrI(text, 0, text_idx - 1) + after_text;
             text_idx--;
+            select_start = select_end = text_idx;
         }
     }
 }
@@ -421,10 +515,11 @@ void InputBox::push_char_util(char c)
             string after_text = (text_idx + 1 < text.size()) ? text.substr(text_idx + 1) : "";  
             text = substrI(text, 0, text_idx) + c + after_text;
             text_idx++;
-            active_frames = 30;
+            select_start = select_end = text_idx;
+            last_active_time = GetTime();
         } else
         {
-            invalid_frames = 15;
+            invalid_until_time = GetTime() + 0.25;
         }
     }
 }

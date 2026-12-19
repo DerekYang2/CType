@@ -2,7 +2,7 @@
 
 PiecewiseCubic::PiecewiseCubic(int segments)
 {
-    SEGMENTS_PER_CURVE = segments;
+    SEGMENTS_PER_CURVE = max(1, segments);
     points.clear();
     pnt.clear();
 }
@@ -76,68 +76,78 @@ void PiecewiseCubic::Interpolate(std::vector<Vector2> segmentPoints)
 std::vector<Vector2> PiecewiseCubic::GetDrawingPoints()
 {
     vector<Vector2> drawingPoints;
-    float t_inc = 1.0f / SEGMENTS_PER_CURVE;
-    for (float t = 0.f; t < float(n - 1); t += t_inc)
+    if (n < 2) return drawingPoints;
+    const int total_steps = (n - 1) * SEGMENTS_PER_CURVE;
+    drawingPoints.reserve(total_steps + 1);
+    for (int i = 0; i < total_steps; i++)
     {
-        drawingPoints.push_back(GetPoint(t));
+        drawingPoints.push_back(GetPoint((float)i / (float)SEGMENTS_PER_CURVE));
     }
-    drawingPoints.push_back(GetPoint(n - 1));
+    drawingPoints.push_back(GetPoint((float)(n - 1)));
     return drawingPoints;
 }
 
 vector<Vector2> PiecewiseCubic::applyThickness(vector<Vector2>& points, float thickness)
 {
-    Vector2 point_arr[2 * points.size()];
+    const size_t count = points.size();
+    if (count < 2)
+        return {};
 
-    Vector2 previous = points[0];
-    Vector2 current = { 0 };
-    for (int i = 1; i < points.size(); i++)
+    vector<Vector2> seg_normals(count - 1, { 0.f, -1.f });
+    Vector2 last_valid = { 0.f, -1.f };
+    for (size_t i = 0; i + 1 < count; i++)
     {
-        current = points[i];
-        float dy = current.y - previous.y;
-        float dx = current.x-previous.x;
-        float size = 0.5f*thickness/sqrtf(dx*dx+dy*dy);
-
-        if (i==1)
+        float dx = points[i + 1].x - points[i].x;
+        float dy = points[i + 1].y - points[i].y;
+        float len = sqrtf(dx * dx + dy * dy);
+        if (len > 1e-3f)
         {
-            point_arr[0].x = previous.x+dy*size;
-            point_arr[0].y = previous.y-dx*size;
-            point_arr[1].x = previous.x-dy*size;
-            point_arr[1].y = previous.y+dx*size;
+            last_valid = { dy / len, -dx / len };
+        }
+        seg_normals[i] = last_valid;
+    }
+
+    const float half_w = 0.5f * thickness;
+    vector<Vector2> result(2 * count);
+
+    for (size_t i = 0; i < count; i++)
+    {
+        Vector2 offset;
+        if (i == 0)
+        {
+            offset = { seg_normals[0].x * half_w, seg_normals[0].y * half_w };
+        } else if (i == count - 1)
+        {
+            offset = { seg_normals[count - 2].x * half_w, seg_normals[count - 2].y * half_w };
+        } else
+        {
+            Vector2 n_prev = seg_normals[i - 1];
+            Vector2 n_next = seg_normals[i];
+            Vector2 miter = { n_prev.x + n_next.x, n_prev.y + n_next.y };
+            float miter_len = sqrtf(miter.x * miter.x + miter.y * miter.y);
+            if (miter_len > 1e-4f)
+            {
+                miter.x /= miter_len;
+                miter.y /= miter_len;
+                float scale = min(2.0f, 2.0f / miter_len);
+                offset = { miter.x * half_w * scale, miter.y * half_w * scale };
+            } else
+            {
+                offset = { n_prev.x * half_w, n_prev.y * half_w };
+            }
         }
 
-        point_arr[2*i+1].x = current.x-dy*size;
-        point_arr[2*i+1].y = current.y+dx*size;
-        point_arr[2*i].x = current.x+dy*size;
-        point_arr[2*i].y = current.y-dx*size;
-        previous = current;
+        result[2 * i] = { points[i].x + offset.x, points[i].y + offset.y };
+        result[2 * i + 1] = { points[i].x - offset.x, points[i].y - offset.y };
     }
-    return vector<Vector2>(point_arr, point_arr + 2 * points.size());
+
+    return result;
 }
 
 vector<Vector2> PiecewiseCubic::GetDrawingPoints(float thickness)
 {
     auto drawingPoints = GetDrawingPoints();
     return applyThickness(drawingPoints, thickness);
-}
-
-void PiecewiseCubic::fill_LUT(unordered_map<int, float>& lut)
-{
-    lut.clear();
-    auto draw_p = GetDrawingPoints();
-    lut.insert({ draw_p[0].x, draw_p[0].y });
-    for (int i = 1; i < draw_p.size(); i++)
-    {
-        int x_l = round(draw_p[i - 1].x);
-        int x_r = round(draw_p[i].x);
-        for (int x = x_l + 1; x <= x_r; x++)  // do not include x_l, done on previous iteration
-        {
-            if (!lut.contains(x))
-            {
-                lut[x] = draw_p[i - 1].y + (x - draw_p[i - 1].x) * (draw_p[i].y - draw_p[i - 1].y) / (draw_p[i].x - draw_p[i - 1].x);
-            }
-        }
-    }
 }
 
 

@@ -16,8 +16,10 @@ class TextDrawer {
     float padding;
     // offset variables
     float offset_x = 0;
+    float prev_offset_x = 0;
     float offset_vel = 0;
     float vel_target = 0;
+    float sim_accum = 0;
     public:
     TextDrawer();
     TextDrawer(string font_path, float fontSize, float spacing = 15);
@@ -27,6 +29,7 @@ class TextDrawer {
     void draw_time(string time_text, string wpm_text, float time_percent, float dash_percent, bool left_align);
     void draw_caret();
     void add_offset(float x);
+    void relayout();
     float get_top_y();
     float get_bottom_y();
 };

@@ -58,6 +58,27 @@ void VerticalGroup::set_pos(float x, float y)
     }
 }
 
+void VerticalGroup::relayout(float new_cx, float new_top_y)
+{
+    cx = new_cx;
+    top_y = new_top_y;
+    max_width = 0;
+    tot_height = 0;
+    for (int i = 0; i < objects.size(); i++)
+    {
+        max_width = std::max(max_width, objects[i]->get_width());
+        tot_height += objects[i]->get_height();
+    }
+    tot_height += (objects.size() + 1) * padding;
+
+    float y_pos = top_y + padding;
+    for (UIObject* obj : objects)
+    {
+        obj->set_pos(cx - obj->get_width() * 0.5f, y_pos);
+        y_pos += obj->get_height() + padding;
+    }
+}
+
 float VerticalGroup::get_width()
 {
     return max_width;

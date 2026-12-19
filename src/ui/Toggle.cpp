@@ -48,6 +48,16 @@ void Toggle::set_x(float x)
     hitbox.x = x;
 }
 
+void Toggle::refresh_font_metrics()
+{
+    if (!text.empty() && texture != nullptr && hitbox.height > 0.f)
+    {
+        font_size = MeasureFontSize(text, INT_MAX, hitbox.height);
+        space_width = MeasureTextEx("o", font_size).x;
+        hitbox.width = MeasureTextEx(text, font_size).x + space_width + texture->width * img_scale;
+    }
+}
+
 void Toggle::set_pos(float x, float y)
 {
     hitbox.x = x, hitbox.y = y;
@@ -72,7 +82,12 @@ void Toggle::flip()
 }
 
 void Toggle::set_state(bool state) {
-    if (on != state) flip();
+    on = state;
+    vx = on ? 20.f : -20.f;
+    if (text.empty())
+    {
+        cx = on ? (hitbox.x + hitbox.width - hitbox.height * 0.5f) : (hitbox.x + hitbox.height * 0.5f);
+    }
 }
 
 void Toggle::update()
@@ -82,9 +97,9 @@ void Toggle::update()
     if (hover) set_cursor(MOUSE_CURSOR_POINTING_HAND); //cursor_path = "link_cursor";
     if (hover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON))
         flip();
-    if (text.empty())
+    if (text.empty() && texture == nullptr && texture_off == nullptr)
     {
-        cx += vx;
+        cx += vx * (frame_dt() * 60.f);
         if (cx < hitbox.x + hitbox.height / 2) cx = hitbox.x + hitbox.height / 2;
         if (cx > hitbox.x + hitbox.width - hitbox.height / 2) cx = hitbox.x + hitbox.width - hitbox.height / 2;
     }

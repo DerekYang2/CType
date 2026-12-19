@@ -2,7 +2,7 @@
 
 const float TOGGLE_DELAY = 0.1f;
 
-ToggleGroup::ToggleGroup(float x, float y, float h, int init_idx, vector<string> text_list, bool show_rectangle) : show_rect(show_rectangle)
+ToggleGroup::ToggleGroup(float x, float y, float h, int init_idx, vector<string> text_list, bool show_rectangle) : base_h(h), show_rect(show_rectangle)
 {
     corner = corner_init = { x, y };
     // init_message = "";
@@ -10,43 +10,55 @@ ToggleGroup::ToggleGroup(float x, float y, float h, int init_idx, vector<string>
     // texture = nullptr;
     
     text = deque<string>(text_list.begin(), text_list.end());
+    refresh_font_metrics();
+    hover.assign(hitbox.size(), false);
+}
 
+void ToggleGroup::refresh_font_metrics()
+{
+    if (!textures.empty() || text.empty() || base_h <= 0.f)
+        return;
+
+    float h = base_h;
     if (show_rect)
     {
         font_size = MeasureFontSize(text[0], INT_MAX, h); 
-        h += 2 * (h/15);
+        h += 2 * (h / 15.f);
         padding = MeasureTextEx("o", font_size).x;
     } else
     {
         font_size = MeasureFontSize(text[0], INT_MAX, h);  // No height padding
-        padding = 2*MeasureTextEx("O", font_size).x;  // Only padding for width
+        padding = 2 * MeasureTextEx("O", font_size).x;  // Only padding for width
     }
 
+    hitbox.clear();
     tot_width = 0;
     float x_pos = corner.x;
 
     if (show_rect)
     {
-        for (string str : text)
+        for (const string& str : text)
         {
             const float text_w = MeasureTextEx(str, font_size).x + 2 * padding;
-            hitbox.push_back({ x_pos, y, text_w, h });
+            hitbox.push_back({ x_pos, corner.y, text_w, h });
             tot_width += hitbox.back().width;
             x_pos += hitbox.back().width;
         }
     } else
     {
-        for (string str : text)
+        for (const string& str : text)
         {
             // If no rectangle, text padding manually handled 
             const float text_w = MeasureTextEx(str, font_size).x;
-            hitbox.push_back({ x_pos, y, text_w, h });
+            hitbox.push_back({ x_pos, corner.y, text_w, h });
             tot_width += hitbox.back().width;
             x_pos += hitbox.back().width + padding;
         }
         // Add padding to total width
-        tot_width += padding * ((int)text.size()-1);
+        tot_width += padding * ((int)text.size() - 1);
     }
+    if (hover.size() != hitbox.size())
+        hover.assign(hitbox.size(), false);
 }
 
 // all toggle images
@@ -67,7 +79,8 @@ ToggleGroup::ToggleGroup(float x, float y, float h, int init_idx, vector<string>
     }
     // add hints to text array
     text = deque<string>(hints.begin(), hints.end());
-    hint_alpha.assign(hints.size(), 0); 
+    hint_alpha.assign(hints.size(), 0);
+    hover.assign(hitbox.size(), false);
 }
 
 /*
@@ -114,11 +127,14 @@ ToggleGroup::ToggleGroup(float x, float y, float h, int init_idx, vector<string>
 
 void ToggleGroup::update()
 {
+    if (hover.size() != hitbox.size())
+        hover.assign(hitbox.size(), false);
     pressed = false;
     // just in case collisionrec can result in two hovers
     int hover_idx = -1;
-    // Only check hover is mouse is in bounds
-    if (CheckCollisionPointRec(mouse, bounds))
+    Rectangle active_bounds = has_custom_bounds ? bounds : Rectangle{ 0, 0, (float)gameScreenWidth, (float)gameScreenHeight };
+    // Only check hover if mouse is in bounds
+    if (CheckCollisionPointRec(mouse, active_bounds))
     {
         for (int i = 0; i < hitbox.size(); i++)
         {
@@ -132,20 +148,22 @@ void ToggleGroup::update()
     {
         hover[hover_idx] = true;
         // set all other hint alpha to 0 
+        const float alpha_step = 6.0f * frame_dt();
         if (!textures.empty())
         {
             for (int i = 0; i < hint_alpha.size(); i++)
                 if (i != hover_idx)
                     hint_alpha[i] = 0.f;
-            hint_alpha[hover_idx] = clamp(hint_alpha[hover_idx] + 0.1f, 0.f, HINT_ALPHA);  // increase current alpha
+            hint_alpha[hover_idx] = clamp(hint_alpha[hover_idx] + alpha_step, 0.f, HINT_ALPHA);  // increase current alpha
         }
 
         set_cursor(MOUSE_CURSOR_POINTING_HAND);
         //cursor_path = "link_cursor";
     } else if (!textures.empty())   // no hover idx
     {
+        const float alpha_step = 6.0f * frame_dt();
         for (int i = 0; i < hint_alpha.size(); i++)  // decrease alpha
-            hint_alpha[i] = clamp(hint_alpha[i] - 0.1f, 0.f, HINT_ALPHA);
+            hint_alpha[i] = clamp(hint_alpha[i] - alpha_step, 0.f, HINT_ALPHA);
     }
 
     for (int i = 0; i < hitbox.size(); i++)
@@ -256,6 +274,8 @@ void ToggleGroup::draw_hint()
 
 string ToggleGroup::get_selected()
 {
+    if (text.empty() || selected < 0 || selected >= (int)text.size())
+        return "";
     return trim(text[selected]);
 }
 
@@ -296,6 +316,57 @@ float ToggleGroup::space_width()
     return padding;
 }
 
+void ToggleGroup::set_padding(float new_padding)
+{
+    if (show_rect || !textures.empty())
+        return;
+    padding = max(4.f, new_padding);
+    tot_width = 0.f;
+    float x_pos = corner.x;
+    for (int i = 0; i < (int)hitbox.size(); i++)
+    {
+        hitbox[i].x = x_pos;
+        tot_width += hitbox[i].width;
+        x_pos += hitbox[i].width + padding;
+    }
+    if (hitbox.size() > 1)
+        tot_width += padding * ((int)hitbox.size() - 1);
+}
+
+void ToggleGroup::layout_grid(float width, float item_h, int max_cols, int& out_cols)
+{
+    out_cols = clamp((int)floor(width / 260.f), 1, max_cols);
+    float rect_w = (width - (out_cols - 1) * padding) / out_cols;
+    for (int i = 0; i < (int)hitbox.size(); i++)
+    {
+        int col = i % out_cols, row = i / out_cols;
+        hitbox[i].x = corner.x + col * (padding + rect_w);
+        hitbox[i].y = corner.y + row * item_h + (row + 1) * padding;
+        hitbox[i].width = rect_w;
+        hitbox[i].height = item_h;
+    }
+}
+
+vector<int> ToggleGroup::build_grid_draw_order(Rectangle vis_bounds, int& out_hover_idx) const
+{
+    vector<int> index_order;
+    out_hover_idx = -1;
+    for (int i = 0; i < (int)hitbox.size(); i++)
+    {
+        if (!CheckCollisionRecs(hitbox[i], vis_bounds))
+            continue;
+        if (i < (int)hover.size() && hover[i])
+            out_hover_idx = i;
+        else if (i != selected)
+            index_order.push_back(i);
+    }
+    if (out_hover_idx != -1 && out_hover_idx != selected)
+        index_order.push_back(out_hover_idx);
+    if (selected >= 0 && selected < (int)hitbox.size() && CheckCollisionRecs(hitbox[selected], vis_bounds))
+        index_order.push_back(selected);
+    return index_order;
+}
+
 void ToggleGroup::set_pos(float x, float y)
 {
     float shift_x = x - corner.x, shift_y = y - corner.y;
@@ -326,4 +397,5 @@ float ToggleGroup::get_font_size()
 void ToggleGroup::set_bounds(Rectangle rect)
 {
     bounds = rect;
+    has_custom_bounds = true;
 }

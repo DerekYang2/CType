@@ -19,6 +19,8 @@ void UIObject::set_pos(float x2, float y2)
 
 void UIObject::set_offset(float dx, float dy) {}
 
+void UIObject::refresh_font_metrics() {}
+
 float UIObject::get_width()
 {
     return 0;

@@ -9,15 +9,17 @@
 
 IOHandler::IOHandler()
 {
-    back_frames = 0;
-    active_frames = 0;
+    last_input_time = -10.0;
+    back_next_repeat_time = 0.0;
+    back_held = false;
     add_function = NULL, back_function = NULL;
 }
 
 IOHandler::IOHandler(function<void(char)> add_function, function<void()> back_function) : add_function(add_function), back_function(back_function)
 {
-    back_frames = 0;
-    active_frames = 0;
+    last_input_time = -10.0;
+    back_next_repeat_time = 0.0;
+    back_held = false;
 }
 
 /**
@@ -30,13 +32,14 @@ IOHandler::IOHandler(function<void(char)> add_function, function<void()> back_fu
 void IOHandler::update()
 {
     if (add_function == NULL) return;
+    const double now = GetTime();
     int key_pressed = GetKeyPressed();
     
     fill(handled_press, handled_press + CHAR_MAX + 1, false);
     
     while (key_pressed)  // IF PRESSED
     {
-        active_frames = inactive_time;
+        last_input_time = now;
         char char_pressed = convertKey(key_pressed);  // convention is convertKey always returns lowercase 
         if (IsKeyDown(KEY_CAPS_LOCK))
         {
@@ -56,10 +59,10 @@ void IOHandler::update()
                 char_pressed = shiftChar(char_pressed);
         }
         
-        if (char_pressed != 0)  // valid character
+        if (char_pressed >= 32 && char_pressed <= 126)  // valid printable ASCII character
         {
             add_function(char_pressed);
-            handled_press[char_pressed] = true;  // Do not handle it again
+            handled_press[(unsigned char)char_pressed] = true;  // Do not handle it again
         } else if (key_pressed == KEY_BACKSPACE)
         {
             back_function();
@@ -67,37 +70,57 @@ void IOHandler::update()
         key_pressed = GetKeyPressed();
     }
     
-    // HANDLE held char
-    char char_pressed = GetCharPressed();
-    while (char_pressed)
+    // HANDLE held char: keep codepoint as int so non-ASCII Unicode never indexes negative or prematurely stops the queue
+    int cp = GetCharPressed();
+    while (cp != 0)
     {
-        active_frames = inactive_time;
-        if (!handled_press[char_pressed])
+        if (cp >= 32 && cp <= 126)
         {
-            add_function(char_pressed);
+            last_input_time = now;
+            if (!handled_press[cp])
+            {
+                add_function((char)cp);
+            }
         }
-        char_pressed = GetCharPressed();
+        cp = GetCharPressed();
     } 
 
-    // Handle held backspace
-    if (IsKeyDown(KEY_BACKSPACE))
-        back_frames++;
-    else
-        back_frames = 0;
-    
-    if (!IsKeyPressed(KEY_BACKSPACE) && back_frames > 30)  // IF HELD
+    // Handle held backspace using wall-clock deadlines (exact 0.5s hold delay + 60/sec repeat at any FPS)
+    if (IsKeyPressed(KEY_BACKSPACE))
     {
-        active_frames = inactive_time;
-        back_function();
+        back_held = true;
+        back_next_repeat_time = now + IO_BACK_HOLD_DELAY;
+    } else if (IsKeyDown(KEY_BACKSPACE))
+    {
+        if (!back_held)
+        {
+            back_held = true;
+            back_next_repeat_time = now + IO_BACK_HOLD_DELAY;
+        } else if (now >= back_next_repeat_time)
+        {
+            int ticks = 0;
+            while (now >= back_next_repeat_time && ticks < 4)
+            {
+                back_next_repeat_time += IO_BACK_REPEAT_INTERVAL;
+                last_input_time = now;
+                back_function();
+                ticks++;
+            }
+            if (now >= back_next_repeat_time)
+                back_next_repeat_time = now + IO_BACK_REPEAT_INTERVAL;
+        }
+    } else
+    {
+        back_held = false;
     }
-    
-    active_frames--;
-    if (active_frames < -2 * blink_time) active_frames = -1;  // prevent overflow
 }
 
 bool IOHandler::active_cursor()
 {
-    return active_frames > 0 || ((-active_frames/blink_time) & 1);
+    double elapsed = GetTime() - last_input_time;
+    if (elapsed < IO_INACTIVE_SEC)
+        return true;
+    return (((int)floor((elapsed - IO_INACTIVE_SEC) / IO_BLINK_SEC)) & 1) != 0;
 }
 
 void reset_IOHandler(int sceneId)

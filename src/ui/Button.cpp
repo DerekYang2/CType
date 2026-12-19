@@ -1,6 +1,6 @@
 #include "Button.h"
 
-Button::Button(float x, float y, float h, Texture *texture_pointer, std::function<void()> f, string hint) : triggerFunc(f), height(h), hint(hint)
+Button::Button(float x, float y, float h, Texture *texture_pointer, std::function<void()> f, string hint) : triggerFunc(f), height(h), hint(hint), ctor_kind(1)
 {
     reset();
     message = "";
@@ -10,7 +10,7 @@ Button::Button(float x, float y, float h, Texture *texture_pointer, std::functio
     fontSize = MeasureFontSize(hint, INT_MAX, hitbox.height * 0.8f);
 }
 
-Button::Button(float x, float y, float w, float h, string text, std::function<void()> f): triggerFunc(f), height(h)
+Button::Button(float x, float y, float w, float h, string text, std::function<void()> f): triggerFunc(f), height(h), ctor_kind(2)
 {
     reset();
     texture = nullptr;
@@ -19,7 +19,7 @@ Button::Button(float x, float y, float w, float h, string text, std::function<vo
     fontSize = MeasureFontSize(text, hitbox.width * 0.8f, hitbox.height * 0.8f);
 }
 
-Button::Button(float x, float y, float h, string text, std::function<void()> f, string hint) : triggerFunc(f), height(h), hint(hint)
+Button::Button(float x, float y, float h, string text, std::function<void()> f, string hint) : triggerFunc(f), height(h), hint(hint), ctor_kind(3)
 {
     reset();
     texture = nullptr;
@@ -29,7 +29,7 @@ Button::Button(float x, float y, float h, string text, std::function<void()> f, 
     hitbox = Rectangle(x, y, text_wh.x * 1.2, text_wh.y * 1.2);
 }
 
-Button::Button(float x, float y, float h, string text, Texture* texture_pointer, std::function<void()> f) : triggerFunc(f), height(h)
+Button::Button(float x, float y, float h, string text, Texture* texture_pointer, std::function<void()> f) : triggerFunc(f), height(h), ctor_kind(4)
 {
     reset();
     texture = texture_pointer;
@@ -40,6 +40,28 @@ Button::Button(float x, float y, float h, string text, Texture* texture_pointer,
 
     hitbox = { x, y, 0, height };
     hitbox.width = MeasureTextEx(message, fontSize).x + space_width + texture->width * img_scale;
+}
+
+void Button::refresh_font_metrics()
+{
+    if (ctor_kind == 1)
+    {
+        fontSize = MeasureFontSize(hint, INT_MAX, hitbox.height * 0.8f);
+    } else if (ctor_kind == 2)
+    {
+        fontSize = MeasureFontSize(message, hitbox.width * 0.8f, hitbox.height * 0.8f);
+    } else if (ctor_kind == 3)
+    {
+        fontSize = MeasureFontSize(message, INT_MAX, height / 1.2f);
+        Vector2 text_wh = MeasureTextEx(message, fontSize);
+        hitbox.width = text_wh.x * 1.2f;
+        hitbox.height = text_wh.y * 1.2f;
+    } else if (ctor_kind == 4 && texture != nullptr)
+    {
+        fontSize = MeasureFontSize(message, INT_MAX, height);
+        space_width = MeasureTextEx("o", fontSize).x;
+        hitbox.width = MeasureTextEx(message, fontSize).x + space_width + texture->width * img_scale;
+    }
 }
 
 void Button::reset()
@@ -70,13 +92,14 @@ void Button::set_text(string text)
 void Button::update()
 {
     hover = CheckCollisionPointRec(mouse, hitbox);
+    const float alpha_step = 6.0f * frame_dt();
     if (hover)
     {
         set_cursor(MOUSE_CURSOR_POINTING_HAND); //cursor_path = "link_cursor";
-        hint_alpha = clamp(hint_alpha + 0.1f, 0.f, HINT_ALPHA);
+        hint_alpha = clamp(hint_alpha + alpha_step, 0.f, HINT_ALPHA);
     } else
     {
-        hint_alpha = clamp(hint_alpha - 0.1f, 0.f, HINT_ALPHA);
+        hint_alpha = clamp(hint_alpha - alpha_step, 0.f, HINT_ALPHA);
     }
     if (hover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON) && pressWatch.s() > delay)
     {
@@ -96,11 +119,20 @@ void Button::draw()
 
     if (texture == nullptr)
     {
-        Color col = hover ? theme.sub_alt : theme.text;  // text color
-        if (pressWatch.s() <= 0.05)
-            col = theme.text;
-        DrawRectangleRounded(hitbox, 0.4f, 2, (col == theme.text) ? theme.sub_alt : theme.text);  // opposite color
-        DrawTextAlign(message, hitbox.x + (hitbox.width) * 0.5f, hitbox.y + (hitbox.height) * 0.5f, fontSize, col, CENTER, CENTER);
+        if (sub_text_style)
+        {
+            Color col = hover ? theme.text : theme.sub;
+            if (pressWatch.s() <= 0.05)
+                col = theme.sub;
+            DrawTextAlign(message, hitbox.x + (hitbox.width) * 0.5f, hitbox.y + (hitbox.height) * 0.5f, fontSize, col, CENTER, CENTER);
+        } else
+        {
+            Color col = hover ? theme.sub_alt : theme.text;  // text color
+            if (pressWatch.s() <= 0.05)
+                col = theme.text;
+            DrawRectangleRounded(hitbox, 0.4f, 2, (col == theme.text) ? theme.sub_alt : theme.text);  // opposite color
+            DrawTextAlign(message, hitbox.x + (hitbox.width) * 0.5f, hitbox.y + (hitbox.height) * 0.5f, fontSize, col, CENTER, CENTER);
+        }
     } else
     {
         Color col = hover ? theme.text : theme.sub;
@@ -127,14 +159,18 @@ void Button::draw()
 
 void Button::draw_hint()
 {
-    if (hint.empty()) return;
+    if (hint.empty() || hint_alpha <= 0.001f) return;
     const float hint_font_size = font_measure.small();
     const float padding = MeasureTextEx("o", hint_font_size).x;
     const Vector2 text_dim = MeasureTextEx(hint, hint_font_size);
     const Vector2 hint_dim { text_dim.x + 2 * padding, text_dim.y + padding };
-    DrawRectangleRoundedAlign({ hitbox.x + 0.5f * hitbox.width, hitbox.y - padding*0.5f, hint_dim.x, hint_dim.y}, 0.4f, 5, rgba(15, 15, 15, hint_alpha), CENTER, BOTTOM);
+    float box_x = clamp(hitbox.x + 0.5f * hitbox.width - hint_dim.x * 0.5f, 4.f, max(4.f, (float)gameScreenWidth - hint_dim.x - 4.f));
+    float box_y = hitbox.y - padding * 0.5f - hint_dim.y;
+    if (box_y < 4.f)
+        box_y = min(hitbox.y + hitbox.height + padding * 0.5f, max(4.f, (float)gameScreenHeight - hint_dim.y - 4.f));
+    DrawRectangleRounded({ box_x, box_y, hint_dim.x, hint_dim.y }, 0.4f, 5, rgba(15, 15, 15, hint_alpha));
     if (hint_alpha * 2 >= HINT_ALPHA)  // if alpha is half of max, draw text 
-        DrawTextAlign(hint, hitbox.x + 0.5f * hitbox.width, hitbox.y - padding*0.5f - hint_dim.y * 0.5f, hint_font_size, WHITE, CENTER, CENTER);
+        DrawTextAlign(hint, box_x + hint_dim.x * 0.5f, box_y + hint_dim.y * 0.5f, hint_font_size, WHITE, CENTER, CENTER);
 }
 
 float Button::get_width()

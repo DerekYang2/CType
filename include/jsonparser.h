@@ -85,8 +85,10 @@ std::string strtrim(std::string str, std::string chars = " \t\n\r", int max_coun
 
     if (dirs & STRTRIM_R)
     { // right trim
-        int q, strlenm1 = str.length() - 1;
-        for (q = 0; q < max_count; ++q)
+        if (str.empty()) return (str);
+        int q, strlenm1 = (int)str.length() - 1;
+        int r_limit = std::min(max_count, (int)str.length());
+        for (q = 0; q < r_limit; ++q)
             if (chars.find(str[strlenm1 - q]) == std::string::npos) break;
         str.erase(str.length() - q, q); // const_str::r_erase(q)
     }
@@ -98,16 +100,57 @@ inline
 std::string strip_outer_quotes(std::string str, char* qq = NULL)
 {
     str = strtrim(str);
-
-    std::string ret = strtrim(str, "\"");
-    if (ret.length() == str.length())
+    if (str.size() >= 2 && ((str.front() == '"' && str.back() == '"') || (str.front() == '\'' && str.back() == '\'')))
     {
-        ret = strtrim(str, "'");
-        if (qq && ret != str) *qq = '\'';
-    } else if (qq)
-        *qq = '"';
+        if (qq) *qq = str.front();
+        return str.substr(1, str.size() - 2);
+    }
+    if (qq) *qq = '\0';
+    return str;
+}
 
-    return (ret);
+inline
+std::string rsj_unescape_json_string(const std::string& raw, char quote_char)
+{
+    std::string out;
+    out.reserve(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i)
+    {
+        if (raw[i] == '\\' && i + 1 < raw.size())
+        {
+            char next = raw[i + 1];
+            if (next == 'n') { out.push_back('\n'); ++i; continue; }
+            if (next == 'r') { out.push_back('\r'); ++i; continue; }
+            if (next == 't') { out.push_back('\t'); ++i; continue; }
+            if (next == '\\') { out.push_back('\\'); ++i; continue; }
+            if (next == '"' && quote_char == '"') { out.push_back('"'); ++i; continue; }
+            if (next == '\'' && quote_char == '\'') { out.push_back('\''); ++i; continue; }
+        }
+        out.push_back(raw[i]);
+    }
+    return out;
+}
+
+inline
+std::size_t rsj_find_object_assignment(const std::string& s)
+{
+    char quote = '\0';
+    bool escaped = false;
+    for (std::size_t i = 0; i < s.size(); ++i)
+    {
+        char c = s[i];
+        if (quote != '\0')
+        {
+            if (escaped) { escaped = false; continue; }
+            if (c == '\\') { escaped = true; continue; }
+            if (c == quote) { quote = '\0'; }
+        } else
+        {
+            if (c == '"' || c == '\'') { quote = c; continue; }
+            if (c == RSJobjectassignment) return i;
+        }
+    }
+    return std::string::npos;
 }
 
 // ----------------
@@ -356,16 +399,26 @@ class RSJparsedData {
         if (typ == RSJ_OBJECT || typ == RSJ_UNKNOWN)
         {
 // parse as object:
-            content = strtrim(strtrim(content, "{", 1, STRTRIM_L), "}", 1, STRTRIM_R);
-            if (content.length() != data.length())
+            std::string trimmed_data = strtrim(data);
+            if (trimmed_data.size() >= 2 && trimmed_data.front() == '{' && trimmed_data.back() == '}')
             { // a valid object
+                content = strtrim(trimmed_data.substr(1, trimmed_data.size() - 2));
+                if (content.empty())
+                {
+                    type = RSJ_OBJECT;
+                    return;
+                }
                 std::vector<std::string> nvPairs = split_RSJ_array(content);
                 for (int a = 0; a < nvPairs.size(); ++a)
                 {
-                    std::size_t assignmentPos = nvPairs[a].find(RSJobjectassignment);
-                    keys.push_back(strip_outer_quotes(nvPairs[a].substr(0, assignmentPos)));
+                    std::size_t assignmentPos = rsj_find_object_assignment(nvPairs[a]);
+                    if (assignmentPos == std::string::npos) continue;
+                    char key_q = '\0';
+                    std::string raw_key = strip_outer_quotes(nvPairs[a].substr(0, assignmentPos), &key_q);
+                    std::string key = (key_q != '\0') ? rsj_unescape_json_string(raw_key, key_q) : raw_key;
+                    keys.push_back(key);
                     object.insert(make_pair(
-                        keys.back(),
+                        key,
                         RSJresource(strtrim(nvPairs[a].substr(assignmentPos + 1)))
                     ));
                 }
@@ -380,9 +433,15 @@ class RSJparsedData {
         if (typ == RSJ_ARRAY || typ == RSJ_UNKNOWN)
         {
 // parse as array
-            content = strtrim(strtrim(content, "[", 1, STRTRIM_L), "]", 1, STRTRIM_R);
-            if (content.length() != data.length())
+            std::string trimmed_data = strtrim(data);
+            if (trimmed_data.size() >= 2 && trimmed_data.front() == '[' && trimmed_data.back() == ']')
             { // a valid array
+                content = strtrim(trimmed_data.substr(1, trimmed_data.size() - 2));
+                if (content.empty())
+                {
+                    type = RSJ_ARRAY;
+                    return;
+                }
                 std::vector<std::string> nvPairs = split_RSJ_array(content);
                 for (int a = 0; a < nvPairs.size(); ++a)
                     array.push_back(RSJresource(strtrim(nvPairs[a])));
@@ -422,7 +481,7 @@ class RSJparsedData {
 
         if (type == RSJ_ARRAY)
         { // erases only the non-existent elements at the tail
-            while (!(array[array.size() - 1].exists()))
+            while (!array.empty() && !(array[array.size() - 1].exists()))
                 array.pop_back();
             return (array.size());
         }
@@ -459,10 +518,16 @@ RSJresource::RSJresource(const RSJresource& r)
 inline
 RSJresource& RSJresource::operator= (const RSJresource& r)
 {
-    data = r.data;
-    _exists = r._exists;
-    if (r.parsed_data_p) parsed_data_p = new RSJparsedData(*(r.parsed_data_p));
-    else parsed_data_p = NULL;
+    if (this == &r) return *this;
+    // Deep-copy before releasing old parsed_data_p so self-descendant assignment (root = root["child"]) is safe
+    std::string new_data = r.data;
+    bool new_exists = r._exists;
+    RSJparsedData* new_parsed = r.parsed_data_p ? new RSJparsedData(*(r.parsed_data_p)) : NULL;
+    if (parsed_data_p)
+        delete parsed_data_p;
+    data = std::move(new_data);
+    _exists = new_exists;
+    parsed_data_p = new_parsed;
     return *this;
 }
 
@@ -483,6 +548,29 @@ RSJresourceType RSJresource::type(void)
 }
 
 inline
+std::string rsj_escape_json_key(const std::string& key)
+{
+    std::string out;
+    out.reserve(key.size());
+    for (unsigned char c : key)
+    {
+        switch (c)
+        {
+            case '\\': out += "\\\\"; break;
+            case '"':  out += "\\\""; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c >= 0x20)
+                    out.push_back((char)c);
+                break;
+        }
+    }
+    return out;
+}
+
+inline
 std::string RSJresource::as_str(bool print_comments, bool update_data)
 {
     if (exists())
@@ -496,7 +584,7 @@ std::string RSJresource::as_str(bool print_comments, bool update_data)
             ret = "{\n";
             for (auto it = parsed_data_p->object.begin(); it != parsed_data_p->object.end(); ++it)
             {
-                ret += RSJprinttab + "'" + it->first + "': " + insert_tab_after_newlines(it->second.as_str(print_comments, update_data));
+                ret += RSJprinttab + "\"" + rsj_escape_json_key(it->first) + "\": " + insert_tab_after_newlines(it->second.as_str(print_comments, update_data));
                 if (std::next(it) != parsed_data_p->object.end()) ret += ",";
                 if (print_comments)
                     ret += " // " + to_string(it->second.type());
@@ -660,21 +748,9 @@ std::string  RSJresource::as<std::string>(const std::string& def)
 
     char qq = '\0';
     std::string ret = strip_outer_quotes(data, &qq);
-
-    std::vector< std::vector<std::string> > escapes = { {"\\n","\n"}, {"\\r","\r"}, {"\\t","\t"}, {"\\\\","\\"} };
-    if (qq == '"')
-        escapes.push_back({ "\\\"","\"" });
-    else if (qq == '\'')
-        escapes.push_back({ "\\'","'" });
-
-    for (int a = 0; a < escapes.size(); ++a)
-        for (std::size_t start_pos = ret.find(escapes[a][0]); start_pos != std::string::npos; start_pos = ret.find(escapes[a][0], start_pos))
-        {
-            ret.replace(start_pos, escapes[a][0].length(), escapes[a][1]);
-            start_pos += escapes[a][1].length();
-        }
-
-    return (ret);
+    if (qq != '\0')
+        return rsj_unescape_json_string(ret, qq);
+    return ret;
 }
 
 // integer

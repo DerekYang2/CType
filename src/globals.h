@@ -26,11 +26,12 @@ typedef enum {
 // scene variables 
 extern unordered_set<int> scene_ids[SCENE_COUNT];
 extern int scene, pending_scene;
-extern bool pending_popup_draw;
 extern bool repeat_test;
+extern bool preserve_words_from_settings;
 extern void switch_start();
 extern void switch_settings();
 extern void switch_popup();
+extern void on_font_changed();
 // SCENE LITERALS 
 extern const string start_label, settings_label;
 
@@ -65,14 +66,13 @@ extern vector<Word> words;
 extern int word_i;
 // Init mt19937 with random seed
 extern mt19937 rng;
-extern Font font; // Font: UI font
+extern Font font; // Font: UI font (SDF for >32px; <=32px uses 1:1 pixel-exact bitmap cache)
 extern string font_path;
 extern FontMeasure font_measure;
 extern float font_spacing;
 extern Shader shader;
+extern Shader curve_shader;
 extern Vector2 char_dimension[CHAR_MAX + 1];
-
-extern unordered_map<string, pair<unsigned char*, int>> loaded_file_data;
 
 Vector2 operator+(const Vector2& a, const Vector2& b);
 Vector3 operator+(const Vector3& a, const Vector3& b);

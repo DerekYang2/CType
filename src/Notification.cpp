@@ -41,7 +41,10 @@ void Notification::draw()
 {
     if (!is_alive())
         return;
-    
+
+    hitbox.x = gameScreenWidth - hitbox.width - margin;
+    hitbox.y = gameScreenHeight - hitbox.height - margin;
+
     const float fade_time = lifetime * 0.25f;
     // Fade out
     float alpha = clamp((lifetime - stopwatch.s()) / fade_time, 0.0, 1.0);

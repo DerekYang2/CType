@@ -45,10 +45,14 @@ extern unordered_map<string, Textbox*> heading_text;
 extern unordered_map<string, vector<UIObject*>> heading_objects;
 
 // custom macros
+#define quick_restart (!setting_toggle.contains("quick restart") || setting_toggle["quick restart"]->get_selected() == "on")
 #define is_strict_space (setting_toggle["strict space"]->get_selected() == "on")
 #define is_tape_mode (setting_toggle["tape mode"]->get_selected() == "on")
 #define replace_typos (setting_toggle["replace typos"]->get_selected() == "on")
+#define show_pb_line (setting_toggle.contains("show pb line") && setting_toggle["show pb line"]->get_selected() == "on")
 extern void init_settings();
+extern void relayout_settings();
+extern void release_settings_assets();
 extern void write_settings();  // write settings.json to file path
 extern void update_settings();
 extern void draw_settings();

@@ -1,128 +1,208 @@
+#include <filesystem>
 #include <iomanip>
-#include "RobotoMono.h"
 #include "Utils.h"
+#include "globals.h"
+
+static bool is_valid_font(const Font& f)
+{
+    return f.texture.id != 0 && f.baseSize > 0 && f.glyphCount > 0 && f.glyphs != nullptr && f.recs != nullptr;
+}
+
+static void resolve_render_font(Font in_font, float fontSize, Font& out_font, float& out_size, bool& out_use_sdf, bool& out_pixel_exact_bitmap)
+{
+    out_font = in_font;
+    out_size = fontSize;
+    out_use_sdf = (in_font.texture.id == ::font.texture.id);
+    out_pixel_exact_bitmap = false;
+    if (out_use_sdf && fontSize >= 9.5f && fontSize <= 32.f)
+    {
+        int target_px = clamp((int)roundf(fontSize), 10, 32);
+        const Font* bm = get_crisp_bitmap_font(target_px);
+        if (bm != nullptr && is_valid_font(*bm))
+        {
+            out_font = *bm;
+            out_size = (float)target_px; // Exact 1:1 texel-to-pixel ratio (zero resampling blur)
+            out_use_sdf = false;
+            out_pixel_exact_bitmap = true;
+        }
+    }
+}
+
+int safe_codepoint_next(const string& text, size_t pos, int& byte_count)
+{
+    if (pos >= text.size())
+    {
+        byte_count = 0;
+        return 0;
+    }
+    unsigned char lead = (unsigned char)text[pos];
+    size_t expected = 1;
+    if ((lead & 0x80) == 0x00) expected = 1;
+    else if ((lead & 0xE0) == 0xC0) expected = 2;
+    else if ((lead & 0xF0) == 0xE0) expected = 3;
+    else if ((lead & 0xF8) == 0xF0) expected = 4;
+    else { byte_count = 1; return 0x3F; } // '?' for invalid lead byte
+
+    if (pos + expected > text.size())
+    {
+        byte_count = (int)(text.size() - pos);
+        return 0x3F;
+    }
+    for (size_t k = 1; k < expected; k++)
+    {
+        if (((unsigned char)text[pos + k] & 0xC0) != 0x80)
+        {
+            byte_count = 1;
+            return 0x3F;
+        }
+    }
+    int cp = GetCodepointNext(&text[pos], &byte_count);
+    if (byte_count <= 0) byte_count = 1;
+    return cp;
+}
 
 // Draw text using Font
 // NOTE: chars spacing is NOT proportional to fontSize
-void DrawTextEx(Font font, string text, Vector2 position, float fontSize, float spacing, Color tint, float line_spacing)
+void DrawTextEx(Font draw_font, string text, Vector2 position, float fontSize, float spacing, Color tint, float line_spacing)
 {
-    if (font.texture.id == 0) font = GetFontDefault();  // Security check in case of not valid font
+    bool use_sdf = false;
+    bool pixel_exact_bitmap = false;
+    float draw_size = fontSize;
+    resolve_render_font(draw_font, fontSize, draw_font, draw_size, use_sdf, pixel_exact_bitmap);
+    if (!is_valid_font(draw_font))
+    {
+        draw_font = GetFontDefault();  // Security check in case of not valid font
+        use_sdf = false;
+        pixel_exact_bitmap = false;
+    }
 
-    int size = text.length();
-    
+    size_t size = text.length();
+    if (size == 0) return;
+
     int textOffsetY = 0;            // Offset between lines (on linebreak '\n')
     float textOffsetX = 0.0f;       // Offset X to next character to draw
 
-    float scaleFactor = fontSize/font.baseSize;         // Character quad scaling factor
+    float scaleFactor = draw_size / (float)draw_font.baseSize;         // Character quad scaling factor
 
-    for (int i = 0; i < size;)
+    if (use_sdf && ::shader.id != 0)
+        BeginShaderMode(::shader);
+
+    for (size_t i = 0; i < size;)
     {
         // Get next codepoint from byte string and glyph index in font
         int codepointByteCount = 0;
-        int codepoint = GetCodepointNext(&text[i], &codepointByteCount);
-        int index = GetGlyphIndex(font, codepoint);
+        int codepoint = safe_codepoint_next(text, i, codepointByteCount);
+        int index = GetGlyphIndex(draw_font, codepoint);
+        if (index < 0 || index >= draw_font.glyphCount) index = 0;
 
         if (codepoint == '\n')
         {
             // NOTE: Fixed line spacing of 1.5 line-height
-            textOffsetY += (int)(font.baseSize  * line_spacing * scaleFactor);
+            textOffsetY += (int)(draw_font.baseSize * line_spacing * scaleFactor);
             textOffsetX = 0.0f;
         }
         else
         {
             if ((codepoint != ' ') && (codepoint != '\t'))
             {
-                DrawTextCodepoint(font, codepoint, (Vector2){ position.x + textOffsetX, position.y + textOffsetY }, fontSize, tint);
+                // For 1:1 bitmap text, snap both X and Y to exact physical pixels; for SDF, snap Y only so tape scroll stays smooth
+                float gx = pixel_exact_bitmap ? roundf(position.x + textOffsetX) : (position.x + textOffsetX);
+                float gy = roundf(position.y + textOffsetY);
+                DrawTextCodepoint(draw_font, draw_font.glyphs[index].value, (Vector2){ gx, gy }, draw_size, tint);
             }
 
-            if (font.glyphs[index].advanceX == 0) textOffsetX += ((float)font.recs[index].width*scaleFactor + spacing);
-            else textOffsetX += ((float)font.glyphs[index].advanceX*scaleFactor + spacing);
+            if (draw_font.glyphs[index].advanceX == 0) textOffsetX += ((float)draw_font.recs[index].width * scaleFactor + spacing);
+            else textOffsetX += ((float)draw_font.glyphs[index].advanceX * scaleFactor + spacing);
         }
 
-        i += codepointByteCount;   // Move text bytes counter to next codepoint
+        i += (size_t)codepointByteCount;   // Move text bytes counter to next codepoint
     }
+
+    if (use_sdf && ::shader.id != 0)
+        EndShaderMode();
 }
 
 // Measure string size for Font
-Vector2 MeasureTextEx(Font font, string text, float fontSize, float spacing, float line_spacing)
+Vector2 MeasureTextEx(Font measure_font, string text, float fontSize, float spacing, float line_spacing)
 {
     Vector2 textSize = { 0 };
 
-    if ((font.texture.id == 0) || (text.empty())) return textSize;
+    if (!is_valid_font(measure_font) || text.empty()) return textSize;
 
-    int size = text.length();       // Get size in bytes of text
-    int tempByteCounter = 0;        // Used to count longer text line num chars
-    int byteCounter = 0;
+    bool use_sdf = false;
+    bool pixel_exact_bitmap = false;
+    float effective_size = fontSize;
+    resolve_render_font(measure_font, fontSize, measure_font, effective_size, use_sdf, pixel_exact_bitmap);
+    if (!is_valid_font(measure_font)) return textSize;
 
-    float textWidth = 0.0f;
-    float tempTextWidth = 0.0f;     // Used to count longer text line width
+    size_t size = text.length();       // Get size in bytes of text
+    int lineChars = 0;                 // Codepoint count on current line
 
-    float textHeight = (float)font.baseSize;
-    float scaleFactor = fontSize/(float)font.baseSize;
+    float lineGlyphWidth = 0.0f;       // Unscaled glyph advance sum on current line
+    float maxLinePixelWidth = 0.0f;    // Maximum complete rendered line width (glyphs + spacing)
+
+    float textHeight = (float)measure_font.baseSize;
+    float scaleFactor = effective_size / (float)measure_font.baseSize;
 
     int letter = 0;                 // Current character
     int index = 0;                  // Index position in sprite font
 
-    for (int i = 0; i < size;)
+    for (size_t i = 0; i < size;)
     {
-        byteCounter++;
-
         int next = 0;
-        letter = GetCodepointNext(&text[i], &next);
-        index = GetGlyphIndex(font, letter);
+        letter = safe_codepoint_next(text, i, next);
+        index = GetGlyphIndex(measure_font, letter);
+        if (index < 0 || index >= measure_font.glyphCount) index = 0;
 
-        i += next;
+        i += (size_t)next;
 
         if (letter != '\n')
         {
-            if (font.glyphs[index].advanceX != 0) textWidth += font.glyphs[index].advanceX;
-            else textWidth += (font.recs[index].width + font.glyphs[index].offsetX);
+            lineChars++;
+            if (measure_font.glyphs[index].advanceX != 0) lineGlyphWidth += (float)measure_font.glyphs[index].advanceX;
+            else lineGlyphWidth += (float)measure_font.recs[index].width;
         }
         else
         {
-            if (tempTextWidth < textWidth) tempTextWidth = textWidth;
-            byteCounter = 0;
-            textWidth = 0;
-            textHeight += ((float)font.baseSize*line_spacing); 
+            float linePx = lineGlyphWidth * scaleFactor + (float)max(0, lineChars - 1) * spacing;
+            if (maxLinePixelWidth < linePx) maxLinePixelWidth = linePx;
+            lineChars = 0;
+            lineGlyphWidth = 0.0f;
+            textHeight += ((float)measure_font.baseSize * line_spacing); 
         }
-
-        if (tempByteCounter < byteCounter) tempByteCounter = byteCounter;
     }
 
-    if (tempTextWidth < textWidth) tempTextWidth = textWidth;
+    float lastLinePx = lineGlyphWidth * scaleFactor + (float)max(0, lineChars - 1) * spacing;
+    if (maxLinePixelWidth < lastLinePx) maxLinePixelWidth = lastLinePx;
 
-    textSize.x = tempTextWidth*scaleFactor + (float)((tempByteCounter - 1)*spacing); // Adds chars spacing to measure
-    textSize.y = textHeight*scaleFactor;
+    textSize.x = maxLinePixelWidth;
+    textSize.y = textHeight * scaleFactor;
 
     return textSize;
 }
 
-Image TextureToImage(Texture texture, Rectangle src)
-{
-    Image img = LoadImageFromTexture(texture);
-    ImageCrop(&img, src);
-    ImageFlipVertical(&img);
-    return img;
-}
-
 string current_dir()
 {
-    return GetApplicationDirectory();
+    try
+    {
+        std::u8string u8 = std::filesystem::current_path().generic_u8string();
+        string out;
+        out.reserve(u8.size() + 1);
+        for (char8_t c : u8)
+            out.push_back((char)c);
+        if (!out.empty() && out.back() != '/')
+            out.push_back('/');
+        return out;
+    }
+    catch (const std::filesystem::filesystem_error&)
+    {
+        return GetApplicationDirectory();
+    }
 }
 
 string absolute_path(string relative_path)
 {
     return current_dir() + relative_path;
-}
-
-float screen_width()
-{
-    return IsWindowFullscreen() ? GetMonitorWidth(GetCurrentMonitor()) : GetScreenWidth();
-}
-
-float screen_height()
-{
-    return IsWindowFullscreen() ? GetMonitorHeight(GetCurrentMonitor()) : GetScreenHeight();
 }
 
 Vector2 center_objects(float cx, float cy, float padding, vector<UIObject*> objects)
@@ -217,7 +297,7 @@ void DrawTextAlign(Font font, string str, float x, float y, float font_size, Col
 
 void DrawText(string text, float x, float y, float font_size, Color col)
 {
-    DrawTextEx(font, text.c_str(), {x, y}, font_size, font_size/font_spacing, col, 1.0f);
+    DrawTextEx(font, text, {x, y}, font_size, font_size/font_spacing, col, 1.0f);
 }
 
 void DrawTextCenter(string text, float x, float y, float font_size, Color col)
@@ -243,7 +323,7 @@ void DrawLabel(string text, int x, int y, int fontSize, Color label_col, Color t
         DrawRectangleRounded(Rectangle(x, y, textSize.x + 2 * padding, textSize.y + 2 * padding), 0.15, 5, label_col);
     else
         DrawRectangle(x, y, textSize.x + 2 * padding, textSize.y + 2 * padding, label_col);
-    DrawTextEx(font, text.c_str(), {x + padding, y + padding}, fontSize, fontSize/font_spacing, text_col);
+    DrawTextEx(font, text, {x + padding, y + padding}, fontSize, fontSize/font_spacing, text_col, 1.0f);
 }
 
 // returns the shifted equivalent of keys
@@ -316,40 +396,45 @@ char shiftChar(char original)
 
 float MeasureFontSize(string text, float width, float height)
 {
-    if (text.empty()) return 0;
-    float fontSize = 0;
-    int maxFit = 2;
-    float padding = 0;
-    while (true)  //find the max font size that fits
-    {
-        Vector2 textSize = MeasureTextEx(font, text, maxFit, maxFit / font_spacing);
-        if (textSize.x + 2 * padding <= width && textSize.y + 2 * padding <= height)
-        {
-            fontSize = maxFit;
-        } else
-            break;
-        maxFit++;
-    }
-    return fontSize;
+    return MeasureFontSize(font, text, width, height);
 }
 
 float MeasureFontSize(Font f, string text, float width, float height)
 {
-    if (text.empty()) return 0;
-    float fontSize = 0;
-    int maxFit = 2;
-    float padding = 0;
-    while (true)  //find the max font size that fits
-    {
-        Vector2 textSize = MeasureTextEx(f, text, maxFit, maxFit / font_spacing);
-        if (textSize.x + 2 * padding <= width && textSize.y + 2 * padding <= height)
+    if (text.empty() || !is_valid_font(f) || width <= 0 || height <= 0)
+        return 0;
+
+    auto fits = [&](int sz) -> bool {
+        Vector2 textSize = MeasureTextEx(f, text, (float)sz, (float)sz / font_spacing);
+        return textSize.x <= width && textSize.y <= height;
+    };
+
+    auto bsearch_max = [&](int lo, int hi) -> int {
+        int best = 0;
+        while (lo <= hi)
         {
-            fontSize = maxFit;
-        } else
-            break;
-        maxFit++;
-    }
-    return fontSize;
+            int mid = lo + (hi - lo) / 2;
+            if (fits(mid))
+            {
+                best = mid;
+                lo = mid + 1;
+            } else
+            {
+                hi = mid - 1;
+            }
+        }
+        return best;
+    };
+
+    // Split search at the 32px bitmap / 33px SDF tier boundary so every sub-range is strictly monotonic
+    if (fits(33))
+        return (float)bsearch_max(33, 2000);
+    if (fits(32))
+        return 32.f;
+    int bm = bsearch_max(10, 31);
+    if (bm > 0)
+        return (float)bm;
+    return (float)bsearch_max(2, 9);
 }
 
 Color hexToColor(string hex_str)
@@ -701,38 +786,6 @@ vector<string> split_string(string str, char delimiter) {
     return result;
 }
 
-string readFile(string file_path)
-{
-    if (!FileExists(file_path.c_str())) return "";
-    char* charText = LoadFileText(file_path.c_str());
-    if (charText == NULL) return "";
-    string text = string(charText);
-    UnloadFileText(charText);
-    return text;
-}
-
-void writeText(string file_path, string str)
-{
-    try
-    {
-        ofstream ofs;
-        ofs.open(file_path, ofstream::out | ofstream::trunc);  //header file
-
-        if (!ofs.is_open())
-        {
-            std::cout << "Failed to open file: " << file_path << std::endl;
-        }
-        ofs << str << std::endl;
-        ofs.close();
-        std::cout << "Wrote to: " << file_path << std::endl;
-    }
-    catch(std::ofstream::failure &writeErr) 
-    {
-        std::cout << writeErr.what() << std::endl;
-    }
-}
-
-
 bool starts_with(std::string str, std::string prefix)
 {
     if (str.size() < prefix.size()) {
@@ -761,91 +814,11 @@ string remove_prefix(string name, string prefix) {
 
 std::string UnixTimeToDateString(std::time_t timestamp)
 {
-    std::tm* tm_info;
-    tm_info = std::localtime(&timestamp); // or use std::gmtime for UTC time
+    std::tm* tm_info = std::localtime(&timestamp);
+    if (tm_info == nullptr)
+        return "";
 
     std::stringstream ss;
     ss << std::put_time(tm_info, "%Y-%m-%d %H:%M:%S");
     return ss.str();
-}
-
-
-Font load_font(string path)
-{
-    // FONT LOADING -----------------------------------------------
-    // Loading file to memory
-    unsigned int fileSize = 0;
-    unsigned char* fileData;
-    if (path.find("RobotoMono") != string::npos)
-    {
-        // Use embedded font
-        cout << "Loading Embedded RobotoMono font" << endl;
-        fileData = RobotoMono_DATA;
-        fileSize = RobotoMono_SIZE;
-    } else if (loaded_file_data.contains(path))
-    {
-        fileData = loaded_file_data[path].first;
-        fileSize = loaded_file_data[path].second;
-    } else
-    {
-        fileData = LoadFileData(path.c_str(), &fileSize);
-    }
-    
-    // SDF font generation from TTF font
-    Font ret_font = { 0 };
-    const float font_base = 44;
-    ret_font.baseSize = font_base;
-    ret_font.glyphCount = 95;
-    // Parameters > font size: 44, no glyphs array provided (0), glyphs count: 0 (defaults to 95)
-    ret_font.glyphs = LoadFontData(fileData, fileSize, font_base, 0, 0, FONT_SDF);
-    // Parameters > glyphs count: 95, font size: 44, glyphs padding in image: 0 px, pack method: 1 (Skyline algorythm)
-    Image atlas = GenImageFontAtlas(ret_font.glyphs, &ret_font.recs, 95, font_base, 0, 1);
-    ret_font.texture = LoadTextureFromImage(atlas);
-    UnloadImage(atlas);
-    if (!loaded_file_data.contains(path))
-        UnloadFileData(fileData);      // Free memory from loaded file
-
-    SetTextureFilter(ret_font.texture, TEXTURE_FILTER_BILINEAR);    // Required for SDF font  
-    return ret_font;
-}
-
-Font load_font(string path, int font_size, int* font_chars, int glyph_count)
-{
-    // FONT LOADING -----------------------------------------------
-    // Loading file to memory
-    unsigned int fileSize = 0;
-    unsigned char* fileData;
-    if (loaded_file_data.contains(path))
-    {
-        fileData = loaded_file_data[path].first;
-        fileSize = loaded_file_data[path].second;
-    } else
-    {
-        fileData = LoadFileData(path.c_str(), &fileSize);
-    }
-    
-    // SDF font generation from TTF font
-    Font ret_font = { 0 };
-    const float font_base = font_size;
-    ret_font.baseSize = font_base;
-    ret_font.glyphCount = glyph_count;
-    ret_font.glyphs = LoadFontData(fileData, fileSize, font_base, font_chars, glyph_count, FONT_SDF);
-    Image atlas = GenImageFontAtlas(ret_font.glyphs, &ret_font.recs, glyph_count, font_base, 0, 1);
-    ret_font.texture = LoadTextureFromImage(atlas);
-    UnloadImage(atlas);
-    
-    if (!loaded_file_data.contains(path))
-        UnloadFileData(fileData);      // Free memory from loaded file
-    
-    SetTextureFilter(ret_font.texture, TEXTURE_FILTER_BILINEAR);    // Required for SDF font  
-    return ret_font;
-}
-
-vector<string> directory_files(string directory_path, string extension)
-{
-    FilePathList dir_files = LoadDirectoryFilesEx(directory_path.c_str(), extension.c_str(), false);
-    vector<string> file_paths;
-    for (int i = 0; i < dir_files.count; i++)
-        file_paths.push_back(string(dir_files.paths[i]));
-    return file_paths;
 }

@@ -9,11 +9,12 @@ class InputBox : public UIObject {
     string default_text, text;
     vector<float> text_w;
     bool numeric;
-    int invalid_frames;  // blocked input, either full box or numeric fail
+    double invalid_until_time;  // blocked input, either full box or numeric fail (GetTime() deadline)
     int min_v, max_v;
-    int active_frames;
+    double last_active_time;
     int text_idx;
-    int left_frames, right_frames;
+    double left_next_repeat_time, right_next_repeat_time;
+    bool left_held, right_held;
     float spacing_x;
     function<string(string)> format_func;
     // selection points 
@@ -26,6 +27,7 @@ class InputBox : public UIObject {
     InputBox(float x, float y, float width, float height, string default_text, bool numeric, function<string(string)> formatFunc = NULL);
     void set_range(int minv, int maxv);
     void update() override;
+    void update_keyboard();
     void draw() override;
     void unfocus();
     void focus();

@@ -3,12 +3,19 @@
 #include "WpmLogger.h"
 #include "Settings.h"
 
-#define side_padding 200
+static float compute_side_padding()
+{
+    constexpr float max_line_width = 1520.f; // matches 1920 - 2*200
+    float min_side_pad = clamp(gameScreenWidth * 0.1f, 30.f, 200.f);
+    float avail_width = max(200.f, gameScreenWidth - 2.f * min_side_pad);
+    float line_width = min(avail_width, max_line_width);
+    return max(20.f, (gameScreenWidth - line_width) * 0.5f);
+}
+
 TextDrawer::TextDrawer() { }
 
 TextDrawer::TextDrawer(string font_path, float fontSize, float font_spacing) 
 {
-    padding = side_padding;
     font = load_font("fonts/" + font_path);
     spacing = font_spacing;
     font_size = fontSize;
@@ -19,22 +26,14 @@ TextDrawer::TextDrawer(string font_path, float fontSize, float font_spacing)
         string str(1, c);
         char_dimension[c] = MeasureTextEx(font, str.c_str(), font_size, font_size / spacing);
     }
-    cursor_pos = { -1, -1 };
-    center = gameScreenWidth / 2;
     cursor_h = char_dimension['I'].y;
-    bottom_y = (gameScreenHeight + cursor_h) / 2;
-    top_y = bottom_y - cursor_h;
-    if (!is_tape_mode)
-        top_y -= 1.5f * char_dimension['I'].y;
-
-    newlines.push_back(-1);  // before first char
+    relayout();
 }
 
 TextDrawer::TextDrawer(Font draw_font, float fontSize, float spacing)
 {
-    padding = side_padding;
     font = draw_font;
-    spacing = font_spacing;
+    this->spacing = font_spacing;
     font_size = fontSize;
     offset = offset_x = offset_vel = vel_target = 0;
     float spacing_x = MeasureTextEx("ab", font_size).x - MeasureTextEx("b", font_size).x - MeasureTextEx("a", font_size).x;
@@ -45,31 +44,59 @@ TextDrawer::TextDrawer(Font draw_font, float fontSize, float spacing)
         char_dimension[c] = MeasureTextEx(str, font_size);
         char_dimension[c].x += spacing_x;
     }
-    cursor_pos = { -1, -1 };
-    center = gameScreenWidth / 2;
     cursor_h = char_dimension['I'].y;
-    bottom_y = (gameScreenHeight + cursor_h) / 2;
+    relayout();
+}
+
+void TextDrawer::relayout()
+{
+    padding = compute_side_padding();
+    center = gameScreenWidth * 0.5f;
+    bottom_y = (gameScreenHeight + cursor_h) * 0.5f;
     top_y = bottom_y - cursor_h;
     if (!is_tape_mode)
         top_y -= 1.5f * char_dimension['I'].y;
-    
+
+    newlines.clear();
     newlines.push_back(-1);  // before first char
+    if (!is_tape_mode && (!char_status.empty() || !generated_chars.empty()))
+    {
+        while (true)
+        {
+            int fp = next_foldpoint();
+            if (fp <= newlines.back() + 1)
+                break;
+            if ((int)char_status.size() - 1 >= fp)
+            {
+                newlines.push_back(fp - 1);
+            } else
+            {
+                break;
+            }
+        }
+    }
+    cursor_pos = { -1, -1 };
 }
 
 int TextDrawer::next_foldpoint()
 {
     // Draw current row
     float x_pos = padding;
+    const int row_start = newlines.back() + 1;
     int prev_space = newlines.back();
-    for (int i = newlines.back() + 1; i < char_status.size(); i++)
+    for (int i = row_start; i < (int)char_status.size(); i++)
     {
         string char_str(1, char_status[i].second);
+        if (char_str == " " && i == row_start)
+            continue;  // Leading fold space is not drawn and cannot be folded onto again
         Vector2 dimension = char_dimension[char_status[i].second];
         // check remaining 
         float remain = gameScreenWidth - padding - (x_pos + dimension.x);
         if (remain < 0 && char_str != " ")  // need to fold 
         {
-            return prev_space;
+            if (prev_space > row_start)
+                return prev_space;
+            return max(row_start + 1, i);
         }
         if (char_str == " ") prev_space = i;
         x_pos += dimension.x;
@@ -77,44 +104,68 @@ int TextDrawer::next_foldpoint()
 
     int extra_i = 1;
     // search in future
-    for (int i = empty_i; i < generated_chars.size(); i++)
+    for (int i = empty_i; i < (int)generated_chars.size(); i++)
     {
+        int abs_idx = (int)char_status.size() - 1 + extra_i;
         string char_str(1, generated_chars[i]);
+        if (char_str == " " && abs_idx == row_start)
+        {
+            extra_i++;
+            continue;
+        }
         Vector2 dimension = char_dimension[generated_chars[i]];
         // check remaining 
         float remain = gameScreenWidth - padding - (x_pos + dimension.x);
         if (remain < 0 && char_str != " ")  // need to fold 
         {
-            return prev_space;
+            if (prev_space > row_start)
+                return prev_space;
+            return max(row_start + 1, abs_idx);
         }
-        if (char_str == " ") prev_space = char_status.size() - 1 + extra_i;
+        if (char_str == " ") prev_space = abs_idx;
         x_pos += dimension.x;
         extra_i++;
     }
-    assert(false);
+    return (int)char_status.size() + max(0, (int)generated_chars.size() - empty_i);
 }
 
 void TextDrawer::draw()
 {
-    // update offset
-    float wpm = 0.8f * max(80.f, wpm_logger.raw_wpm());
-    float secperchar = 1.0 / (wpm * 5 / 60);  // predicted seconds to type a char
-    if (offset_x >= 0)
-        vel_target = offset_x / max(1.f, (secperchar * 60));  // cannot divide by anything smaller than 1
-    else
-        vel_target = offset_x / max(1.f, (secperchar * 20));  // backspace is stronger
+    const float dt = frame_dt();
+    constexpr float accel_factor_60hz = 0.3f;
+    const float smooth_alpha = exp_lerp_alpha(accel_factor_60hz, dt);
 
-    constexpr float accel_factor = 0.3f;
-    offset_vel += (vel_target - offset_vel) * accel_factor;
-    
-    offset_x -= offset_vel;
-    offset = offset_x;
+    // Fixed-timestep (240 Hz) coupled tape-scroll simulation + interpolation so trajectory is identical from 20 FPS to 360 FPS
+    constexpr float SIM_DT = 1.f / 240.f;
+    const float sim_vel_alpha = exp_lerp_alpha(accel_factor_60hz, SIM_DT);
+    float wpm = 0.8f * max(80.f, wpm_logger.raw_wpm());
+    float secperchar = 1.0f / (wpm * 5.0f / 60.0f);  // predicted seconds to type a char
+    float tau_fwd = max(1.f / 60.f, secperchar);
+    float tau_back = max(1.f / 60.f, secperchar / 3.f);
+
+    sim_accum = min(sim_accum + dt, SIM_DT * 16.f);
+    while (sim_accum >= SIM_DT)
+    {
+        prev_offset_x = offset_x;
+        vel_target = offset_x / ((offset_x >= 0.f) ? tau_fwd : tau_back);
+        offset_vel += (vel_target - offset_vel) * sim_vel_alpha;
+        offset_x -= offset_vel * SIM_DT;
+        if (fabsf(offset_x) < 0.01f && fabsf(offset_vel) < 0.5f)
+        {
+            offset_x = 0.f;
+            prev_offset_x = 0.f;
+            offset_vel = 0.f;
+        }
+        sim_accum -= SIM_DT;
+    }
+    float interp = clamp(sim_accum / SIM_DT, 0.f, 1.f);
+    offset = prev_offset_x + (offset_x - prev_offset_x) * interp;
     
     if (is_tape_mode)
     {
         float left_most = center + offset;
         const float a_offset = 100;
-        const float fall_off = padding;
+        const float fall_off = max(1.f, padding);
         Color col;
         for (int i = char_status.size() - 1; i >= 0 && left_most >= 0; i--)
         {
@@ -131,10 +182,13 @@ void TextDrawer::draw()
             else  // extra word 
                 col = theme.error_extra;
             if (left_most < fall_off)
-                col.a = a_offset * (left_most * left_most / (fall_off * fall_off));
+            {
+                float d = max(0.f, left_most);
+                col.a = a_offset * (d * d / (fall_off * fall_off));
+            }
 
             if (char_str != " ")
-                DrawTextEx(font, char_str.c_str(), { left_most, bottom_y - dimension.y }, font_size, font_size / spacing, col);
+                DrawTextEx(font, char_str, { left_most, bottom_y - dimension.y }, font_size, font_size / spacing, col, 1.0f);
             if (char_status[i].first == MISSING)
             {
                 DrawLineEx({ left_most, bottom_y }, { left_most + dimension.x, bottom_y }, 2, theme.error);
@@ -148,26 +202,28 @@ void TextDrawer::draw()
             float dist_edge = gameScreenWidth - (right_most + dimension.x);
             col = theme.sub; 
             if (dist_edge < fall_off)
-                col.a = a_offset * (dist_edge * dist_edge / (fall_off * fall_off));
+            {
+                float d = max(0.f, dist_edge);
+                col.a = a_offset * (d * d / (fall_off * fall_off));
+            }
             if (char_str != " ")
-                DrawTextEx(font, char_str.c_str(), { right_most, bottom_y - dimension.y }, font_size, font_size / spacing, col);
+                DrawTextEx(font, char_str, { right_most, bottom_y - dimension.y }, font_size, font_size / spacing, col, 1.0f);
             right_most += dimension.x;
         }
         cursor_pos = cursor_target = { center, bottom_y - cursor_h };
 
     } else
     {
-        // check if past foldpoint (deletions) 
-        if (newlines.size() > 1 && (int)char_status.size() - 1 <= newlines.back())  // if not first row, move back up
+        // check if past foldpoint (deletions) — use while because Backspace can delete a multi-row skipped word at once
+        while (newlines.size() > 1 && (int)char_status.size() - 1 <= newlines.back())
         {
             newlines.pop_back();
         }
         int foldpoint = next_foldpoint();
-        // calculate next foldpoint 
-        if ((int)char_status.size() - 1 >= foldpoint)  // char status has reached the foldpoint
+        // calculate next foldpoint — use while so skipping a multi-row word folds cleanly in one frame
+        while ((int)char_status.size() - 1 >= foldpoint && foldpoint > newlines.back() + 1)
         {
             newlines.push_back(foldpoint - 1);  // newline is right before foldpoint
-            // calculate new foldpoint
             foldpoint = next_foldpoint();
         }
 
@@ -234,9 +290,9 @@ void TextDrawer::draw()
         if (cursor_pos.x == -1)  // not init yet 
             cursor_pos = cursor_target;
         else
-            cursor_pos += accel_factor * (cursor_target - cursor_pos);
+            cursor_pos += smooth_alpha * (cursor_target - cursor_pos);
             
-        int foldpoint_relative = empty_i + foldpoint - ((int)char_status.size());
+        int foldpoint_relative = min((int)generated_chars.size(), max(empty_i, empty_i + foldpoint - ((int)char_status.size())));
         // Draw remaining current row
         for (int i = empty_i; i < foldpoint_relative; i++)
         {
@@ -248,19 +304,21 @@ void TextDrawer::draw()
         }
 
         // Draw next row 
-        // find endpoint 
-        int endpoint = -1;
+        // find endpoint (matching next_foldpoint: ignore leading fold space and fold on overflowing non-space)
+        int endpoint = (int)generated_chars.size();
         int prev_space = -1;
         x_pos = padding;
-        for (int i = foldpoint_relative; i < generated_chars.size(); i++)
+        for (int i = foldpoint_relative; i < (int)generated_chars.size(); i++)
         {
             string char_str(1, generated_chars[i]);
+            if (char_str == " " && i == foldpoint_relative)
+                continue;
             Vector2 dimension = char_dimension[generated_chars[i]];
             // check remaining 
             float remain = gameScreenWidth - padding - (x_pos + dimension.x);
-            if (remain < 0)
+            if (remain < 0 && char_str != " ")
             {
-                endpoint = prev_space;
+                endpoint = (prev_space > foldpoint_relative) ? prev_space : max(foldpoint_relative + 1, i);
                 break;
             }
             if (char_str == " ")
@@ -284,23 +342,25 @@ void TextDrawer::draw()
                 x_pos += dimension.x;
         }
         // next future row at the beginning of test
-        if (first_row)
+        if (first_row && endpoint >= 0 && endpoint < (int)generated_chars.size())
         {
             current_bottom = bottom_y + 1.5f * char_dimension['I'].y;
             int start_point = endpoint;  // start point for next row
-            // Draw next row 
-            // find endpoint 
-            endpoint = prev_space = -1;
+            // find endpoint (matching next_foldpoint)
+            endpoint = (int)generated_chars.size();
+            prev_space = -1;
             x_pos = padding;
-            for (int i = start_point; i < generated_chars.size(); i++)
+            for (int i = start_point; i < (int)generated_chars.size(); i++)
             {
                 string char_str(1, generated_chars[i]);
+                if (char_str == " " && i == start_point)
+                    continue;
                 Vector2 dimension = char_dimension[generated_chars[i]];
                 // check remaining 
                 float remain = gameScreenWidth - padding - (x_pos + dimension.x);
-                if (remain < 0)
+                if (remain < 0 && char_str != " ")
                 {
-                    endpoint = prev_space;
+                    endpoint = (prev_space > start_point) ? prev_space : max(start_point + 1, i);
                     break;
                 }
                 if (char_str == " ")
@@ -333,9 +393,6 @@ void TextDrawer::draw_time(string time_text, string wpm_text, float time_percent
     float info_x = (left_align ? padding + text_width + 2 * clock_r : center), info_y = top_y - 1.5f * info_h;
 
     // DRAW TIME
-    // TODO: FIX alignment
-    
-    // DRAW TIME
     DrawTextAlign(time_text, info_x, info_y, font_size, theme.main, RIGHT, CENTER);
 
     // DRAW TIME CLOCK
@@ -361,6 +418,7 @@ void TextDrawer::draw_caret()
 void TextDrawer::add_offset(float x)
 {
     offset_x += x;
+    prev_offset_x += x;
 }
 
 float TextDrawer::get_top_y()
@@ -383,4 +441,3 @@ float TextDrawer::get_bottom_y()
         return bottom_y;
     }
 }
-

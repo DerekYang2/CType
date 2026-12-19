@@ -17,14 +17,18 @@ Scrollbar::Scrollbar(float x, float y, float w, float h, float screen_h, float t
 void Scrollbar::update()
 {
     hover = CheckCollisionPointRec(mouse, thumb_rect());
-    shift(0, -abs(GetMouseWheelMove()) * GetMouseWheelMove() * 40);
+    shift(0, -GetMouseWheelMove() * 40.f);
     if (drag)
     {
-        if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON))
+        if (!IsMouseButtonDown(MOUSE_LEFT_BUTTON))
+        {
             drag = false;
-        float top_y = mouse.y - click_offset;  // Top of the thumb rect
-        // Get the offset at top_y position
-        offset = offset_at(top_y);
+        } else
+        {
+            float top_y = mouse.y - click_offset;  // Top of the thumb rect
+            // Get the offset at top_y position
+            offset = offset_at(top_y);
+        }
     } else
     {
         Rectangle abs_bar = bar;
@@ -72,6 +76,21 @@ void Scrollbar::shift(float dx, float dy)
 void Scrollbar::set_pos(float x2, float y2)
 {
     bar.x = x2, bar.y = y2;
+}
+
+void Scrollbar::reconfigure(float x, float y, float w, float h, float new_screen_h, float new_total_h)
+{
+    bar = { x, y, w, max(1.f, h) };
+    total_h = max(1.f, new_total_h);
+    screen_h = min(max(1.f, new_screen_h), total_h);
+    if (total_h <= screen_h + 1e-3f)
+        drag = false;
+    thumb_h = screen_h * (bar.height / total_h);
+    offset = clamp(offset, -(total_h - screen_h), 0.f);
+    for (UIObject* child : children)
+    {
+        child->set_offset(0, get_offset());
+    }
 }
 
 void Scrollbar::add_child(UIObject* child)

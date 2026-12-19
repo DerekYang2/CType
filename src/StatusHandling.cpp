@@ -48,9 +48,9 @@ void update_space()
         char_status.push_back({ CORRECT, ' ' });
         status_count.correct++;
         drawer.add_offset(char_dimension[' '].x);
-        bool is_good = idx == words[word_i].length();  // not an extra space 
-        wpm_logger.push_char(is_good), empty_i++;   // if space is in the correct position, total good char++ (affects accuracy and raw)
-        words[word_i].seal_word(is_good);
+        bool is_good = words[word_i].correct();
+        wpm_logger.push_char(is_good), empty_i++;   // matches Monkeytype validation.ts: Space is accurate iff inputValue === targetWord
+        words[word_i].seal_word(idx == words[word_i].length());
         word_i++;  // go to next word
     } else if (idx != 0) // cannot press space on first index, if first index then ignore 
     {

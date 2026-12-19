@@ -1,11 +1,11 @@
 #pragma once
 #include "raylibcustom.h"
+#include "AssetLoader.h"
 #include "Theme.h"
 #include "UIObject.h"
-extern unordered_map<string, pair<unsigned char*, int>> loaded_file_data;
 
-extern Image TextureToImage(Texture texture, Rectangle src);
 extern int GetCodepointNext(const char* text, int* codepointSize);
+extern int safe_codepoint_next(const string& text, size_t pos, int& byte_count);
 extern string current_dir();
 extern string absolute_path(string relative_path);
 extern Font font;
@@ -22,8 +22,6 @@ typedef enum {
     TOP,
     BOTTOM
 } ALIGNMENT;
-extern float screen_width();
-extern float screen_height();
 
 extern Vector2 center_objects(float cx, float cy, float padding, vector<UIObject*> objects);
 
@@ -56,6 +54,8 @@ extern void DrawCircleSector(float x, float y, float r, float start_angle, float
 extern void DrawRing(float cx, float cy, float innerRadius, float outerRadius, Color color); // Draw ring
 extern void DrawRing(float cx, float cy, float innerRadius, float outerRadius, float startAngle, float endAngle, Color color); // Draw ring
 extern string convertSeconds(float seconds, int max_time);  // used for graph, time display
+inline float frame_dt() { return clamp(GetFrameTime(), 0.f, 0.05f); }
+inline float exp_lerp_alpha(float rate_at_60hz, float dt) { return 1.f - powf(1.f - rate_at_60hz, dt * 60.f); }
 extern string format_time(string s);  // lower level function, just raw conversion of time
 extern Rectangle formatRect(Rectangle r);  // make rectangle width and height positive
 extern char shiftChar(char original);
@@ -69,9 +69,6 @@ extern bool replace(std::string& str, const std::string& from, const std::string
 extern bool starts_with(std::string str, std::string prefix);
 extern string add_prefix(string name, string prefix);
 extern string remove_prefix(string name, string prefix);
-extern Font load_font(string path);
-extern Font load_font(string path, int font_base_size, int *font_chars, int glyph_count);
-extern vector<string> directory_files(string directory_path, string extension);
 
 extern std::string UnixTimeToDateString(std::time_t timestamp);
 
@@ -80,5 +77,3 @@ extern std::string UnixTimeToDateString(std::time_t timestamp);
 #define rand() (uniform_real_distribution<double>(0.0, 1.0)(rng))
 
 extern vector<string> split_string(string str, char delimiter);
-extern string readFile(string file_path);
-extern void writeText(string file_path, string str);

@@ -23,8 +23,11 @@ class Scrollbar : public UIObject {
     void draw() override;
     void shift(float dx, float dy);
     void set_pos(float x2, float y2) override;
+    void reconfigure(float x, float y, float w, float h, float new_screen_h, float new_total_h);
     void add_child(UIObject* child);
     float get_offset();
+    bool is_dragging() const { return drag; }
+    void cancel_drag() { drag = false; }
     float offset_at(float y);
     Rectangle bounding_box();
     Rectangle thumb_rect();

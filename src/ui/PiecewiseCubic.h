@@ -5,10 +5,9 @@ class PiecewiseCubic
 {
 private:
     int SEGMENTS_PER_CURVE = 15;
-    int n; 
+    int n = 0;
     std::vector<Vector2> points;
     vector<float> pnt;
-    int curveCount;
 
 public:
     PiecewiseCubic(int segments);
@@ -18,5 +17,4 @@ public:
     std::vector<Vector2> GetDrawingPoints();
     vector<Vector2> applyThickness(vector<Vector2>& points, float thickness);
     vector<Vector2> GetDrawingPoints(float thickness);  // array, size
-    void fill_LUT(unordered_map<int, float> &lut);
 };

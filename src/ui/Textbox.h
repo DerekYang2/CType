@@ -6,6 +6,9 @@ class Textbox : public UIObject {
     Vector2 corner_init;  // Initial corner 
     string text;
     string og_text;
+    string raw_text;
+    float wrap_width = 0;
+    float box_height = 0;
     float font_size;  // desired font size, will be overriden if wrapping off
     Color color;
     string theme_color = "";
@@ -25,6 +28,8 @@ class Textbox : public UIObject {
     void draw_hint() override;
     void set_pos(float x, float y) override;
     void set_offset(float dx, float dy) override;
+    void refresh_font_metrics() override;
+    void set_width(float width);
     void set_var_str(vector<string> str);
     Rectangle get_rect();
     float get_width();

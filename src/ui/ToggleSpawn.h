@@ -8,6 +8,7 @@ class ToggleSpawn : public UIObject {
     PopupHandler* popup;
     Button* button;
     Texture* texture;
+    string current_label;
     float cx;
     
     public:
@@ -15,6 +16,8 @@ class ToggleSpawn : public UIObject {
     void update() override;
     void draw() override;
     void set_pos(float x2, float y2) override;
+    void refresh_font_metrics() override;
     bool needs_update();
     string get_selected();
+    void set_selected(const string& option);
 };

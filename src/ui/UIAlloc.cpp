@@ -90,3 +90,12 @@ void UIAlloc::update()  //remove all memory waiting to be deleted
     }
     eidx = 0;
 }
+
+void UIAlloc::refresh_font_metrics()
+{
+    for (int i = 0; i < capacity; i++)
+    {
+        if (objs[i] != nullptr)
+            objs[i]->refresh_font_metrics();
+    }
+}

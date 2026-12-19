@@ -19,4 +19,5 @@ class UIAlloc
     UIObject*& operator [] (int i);
     void erase(int idx);
     void update();
+    void refresh_font_metrics();
 };

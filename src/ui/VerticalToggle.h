@@ -9,16 +9,21 @@ extern const int THEME_PER_ROW;
 class VerticalToggle : public ToggleGroup {
     Scrollbar * scrollbar;
     float padding;
+    float item_h;
     float visible_h;
     Rectangle total_hitbox;
-    Rectangle total_bounds{ 0, 0, gameScreenWidth, gameScreenHeight };  // Bounds of this vertical toggle
+    Rectangle total_bounds{ 0, 0, (float)gameScreenWidth, (float)gameScreenHeight };  // Bounds of this vertical toggle
+    bool has_custom_total_bounds = false;
     Vector2 local_init_corner;
+    void refresh_bounds();
     public:
     VerticalToggle(float x, float y, float w, float h, int rows, vector<string> options, string init_option);
+    ~VerticalToggle() override;
     void update() override;
     void draw() override;
     void set_bounds(Rectangle boundRect);
     void set_pos(float x2, float y2) override;
+    void set_size(float w, int rows);
     void set_local_offset(float dx, float dy);
     void set_offset(float dx, float dy) override;
     Rectangle bounding_box() override;

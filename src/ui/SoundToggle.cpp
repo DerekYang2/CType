@@ -1,31 +1,24 @@
-#include <filesystem>
 #include "SoundToggle.h"
 
 const int SOUND_PER_ROW = 4;
 
-SoundToggle::SoundToggle(float x, float y, float w, float h, string init_folder) : ToggleGroup(x, y, h, 0, { "anything" }, true)
+SoundToggle::SoundToggle(float x, float y, float w, float h, string init_folder) : ToggleGroup(x, y, h, 0, { "anything" }, true), item_h(h)
 {
-    namespace fs = std::filesystem;
     tot_width = w;
     text.clear();
 
-    sample.push_back(Sound());
+    sample_paths.push_back("");
     text.push_back("off");
-    // Load sample sound from each folder
-    for (const auto& path : fs::directory_iterator(SOUNDS_FOLDER))
+    // Record sample sound path from each folder (loaded lazily on click)
+    vector<pair<string, string>> subdirs = directory_subdirs(SOUNDS_FOLDER);
+    sort(subdirs.begin(), subdirs.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    for (auto& [dir_str, name_str] : subdirs)
     {
-        if (fs::is_directory(path))
-        {
-            vector<string> wav_paths = directory_files(path.path().string(), ".wav");
-            string first_sound = wav_paths[0];
-            replace(first_sound.begin(), first_sound.end(), '\\', '/');  // Be consistent with backslash direction
-            sample.push_back(LoadSoundFromWave(LoadWaveFromMemory(".wav", loaded_file_data[first_sound].first, loaded_file_data[first_sound].second)));
-            SetSoundVolume(sample.back(), 1.0f);
-            text.push_back(path.path().filename().string());
-
-            string formatted = text.back();
-            replace(formatted.begin(), formatted.end(), '_', ' ');
-        }
+        vector<string> wav_paths = directory_files(dir_str, ".wav");
+        if (wav_paths.empty()) continue;
+        sort(wav_paths.begin(), wav_paths.end());
+        sample_paths.push_back(wav_paths[0]);
+        text.push_back(std::move(name_str));
     }
 
     for (int i = 0; i < text.size(); i++)
@@ -33,41 +26,48 @@ SoundToggle::SoundToggle(float x, float y, float w, float h, string init_folder)
         if (text[i] == init_folder)
             selected = i;
     }
-    
+
     font_size = MeasureFontSize("A", INT_MAX, h / 1.5f);
 
     hitbox.clear();
     for (int i = 0; i < text.size(); i++)
         hitbox.push_back({ 0, 0, 0, h });
+    hover.assign(hitbox.size(), false);
 
     padding = h / 5;
-    float rect_w = (tot_width - (SOUND_PER_ROW - 1) * padding) / (SOUND_PER_ROW);
-    for (int i = 0; i < hitbox.size(); i++)
-    {
-        int col = i % SOUND_PER_ROW, row = i / SOUND_PER_ROW;
-        hitbox[i].x = corner.x + col * (padding + rect_w);
-        hitbox[i].y = corner.y + row * h + (row + 1) * padding;
-        hitbox[i].width = rect_w;
-    }
+    layout_items();
+}
+
+SoundToggle::~SoundToggle()
+{
+    unload_preview();
+}
+
+void SoundToggle::layout_items()
+{
+    layout_grid(tot_width, item_h, SOUND_PER_ROW, cols);
+}
+
+void SoundToggle::set_width(float w)
+{
+    tot_width = max(120.f, w);
+    layout_items();
+}
+
+void SoundToggle::unload_preview()
+{
+    unload_sound_safe(preview_sound);
+    preview_index = -1;
 }
 
 void SoundToggle::draw()
 {
     const float stroke_w = 3.f;
+    Rectangle active_bounds = has_custom_bounds ? bounds : Rectangle{ 0, 0, (float)gameScreenWidth, (float)gameScreenHeight };
+    Rectangle vis_bounds = { active_bounds.x - 30.f, active_bounds.y - 30.f, active_bounds.width + 60.f, active_bounds.height + 60.f };
 
-    vector<int> index_order;
     int hover_idx = -1;
-    for (int i = 0; i < hitbox.size(); i++)
-    {
-        if (i != selected)
-            index_order.push_back(i);
-        if (hover[i])
-            hover_idx = i;
-    }
-
-    if (hover_idx != -1)
-        index_order.push_back(hover_idx);
-    index_order.push_back(selected);
+    vector<int> index_order = build_grid_draw_order(vis_bounds, hover_idx);
 
     for (int i : index_order)
     {
@@ -93,7 +93,10 @@ void SoundToggle::draw()
 
         string formatted_text = text[i];
         replace(formatted_text.begin(), formatted_text.end(), '_', ' ');
-        DrawTextAlign(formatted_text, hitbox[i].x + hitbox[i].width * 0.5f, hitbox[i].y + hitbox[i].height * 0.5f, font_size, text_col, CENTER, CENTER);
+        float draw_fs = font_size;
+        if (MeasureTextEx(formatted_text, draw_fs).x > hitbox[i].width * 0.9f)
+            draw_fs = MeasureFontSize(formatted_text, max(10.f, hitbox[i].width * 0.9f), hitbox[i].height * 0.8f);
+        DrawTextAlign(formatted_text, hitbox[i].x + hitbox[i].width * 0.5f, hitbox[i].y + hitbox[i].height * 0.5f, draw_fs, text_col, CENTER, CENTER);
     }
 }
 
@@ -103,8 +106,25 @@ void SoundToggle::update()
     if (was_pressed())
     {
         if (get_selected() == "off") // off has no sound
+        {
+            unload_preview();
             return;
-        PlaySound(sample[selected]);
+        }
+        if (preview_index != selected || !IsSoundReady(preview_sound))
+        {
+            unload_preview();
+            if (selected >= 0 && selected < (int)sample_paths.size() && !sample_paths[selected].empty())
+            {
+                preview_sound = load_wav_sound(sample_paths[selected]);
+                if (IsSoundReady(preview_sound))
+                {
+                    SetSoundVolume(preview_sound, 1.0f);
+                    preview_index = selected;
+                }
+            }
+        }
+        if (IsSoundReady(preview_sound))
+            PlaySound(preview_sound);
     }
 }
 
@@ -115,6 +135,8 @@ Rectangle SoundToggle::bounding_box()
 
 string SoundToggle::get_selected()
 {
+    if (text.empty() || selected < 0 || selected >= (int)text.size())
+        return "off";
     return text[selected];
 }
 
@@ -125,8 +147,9 @@ float SoundToggle::get_width()
 
 float SoundToggle::get_height()
 {
+    if (hitbox.empty()) return 0.f;
     float h = hitbox[0].height;
-    float padding = h / 5;
-    int tot_rows = ceil_div(hitbox.size(), SOUND_PER_ROW);
-    return tot_rows * h + (tot_rows + 1) * padding;
+    float pad = h / 5;
+    int tot_rows = ceil_div((int)hitbox.size(), cols);
+    return tot_rows * h + (tot_rows + 1) * pad;
 }
