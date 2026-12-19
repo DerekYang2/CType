@@ -2,3 +2,10 @@ build/
 .vscode/
 *.code-workspace
 **/*.exe
+/CType
+data/history.jsonl
+data/history_export.csv
+data/*.bak
+data/*.tmp.*
+dist/
+release-assets/

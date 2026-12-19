@@ -50,8 +50,9 @@ EXE      := CType
 endif
 
 WARNINGS := -Wno-missing-braces -Wno-narrowing -Wno-sign-compare -Wno-char-subscripts
-CFLAGS   := -O2 -Wall -std=c++20 $(WARNINGS)
+CFLAGS   := -O2 -Wall -std=c++20 -MMD -MP $(WARNINGS)
 LDFLAGS  := -std=c++20 -L ./lib 
+DEPS     := $(OBJS:.o=.d)
 
 ifeq ($(PLATFORM_OS),WINDOWS)
 LDLIBS   := -licon -lraylib -lopengl32 -lgdi32 -lwinmm
@@ -62,7 +63,7 @@ endif
  
 IFLAGS   := $(foreach dir,$(INCLUDE),-I $(dir)/)
 
-.PHONY: all run clean debug release default info export 
+.PHONY: all run clean debug release release-build default info export 
 
 all: $(EXE)
 
@@ -72,13 +73,18 @@ debug: CFLAGS+=-g3
 debug: all
 
 ifeq ($(PLATFORM_OS),WINDOWS)
-release: LDLIBS+=-static
+release-build: LDLIBS+=-static
 endif
-release: LDLIBS+=-static-libgcc -static-libstdc++ 
-ifeq ($(PLATFORM_OS),WINDOWS) # how to remove console for linux?
-release: LDLIBS+=-Wl,--subsystem,windows
+release-build: LDLIBS+=-static-libgcc -static-libstdc++ -s
+ifeq ($(PLATFORM_OS),WINDOWS)
+release-build: LDLIBS+=-Wl,--subsystem,windows
 endif
-release: all run
+release-build: $(OBJS)
+	@echo LINKING RELEASE EXE:
+	$(CC) $(IFLAGS) $(LDFLAGS) $(OBJS) -o $(EXE) $(LDLIBS)
+
+release: release-build
+	./$(EXE)
 
 # quick TODO: add export linux support
 export:
@@ -90,15 +96,22 @@ $(EXE): $(OBJS)
 	@echo LINKING EXE:
 	$(CC) $(IFLAGS) $(LDFLAGS) $^ -o $@ $(LDLIBS)
 
+$(OBJ)/ui:
+ifeq ($(filter sh.exe cmd.exe,$(SHELL)),)
+	mkdir -p $(OBJ) $(OBJ)/ui
+else
+	if not exist build\obj\ui mkdir build\obj\ui
+endif
+
 vpath %.cpp $(SRC)
 
-$(OBJ)/%.o: %.cpp 
+$(OBJ)/%.o: %.cpp | $(OBJ)/ui
 	@echo COMPILING: $<
 	$(CC) $(IFLAGS) $(CFLAGS) -c $< -o $@
 
 vpath %.cpp $(SRC)/ui
 
-$(OBJ)/ui/%.o: %.cpp 
+$(OBJ)/ui/%.o: %.cpp | $(OBJ)/ui
 	@echo COMPILING: $<
 	$(CC) $(IFLAGS) $(CFLAGS) -c $< -o $@
 
@@ -107,9 +120,11 @@ run: $(EXE)
 	./$(EXE)
 
 clean:
-	$(REMOVE) $(OBJ)/*.o
-	$(REMOVE) $(OBJ)/ui/*.o
+	$(REMOVE) $(OBJ)/*.o $(OBJ)/*.d
+	$(REMOVE) $(OBJ)/ui/*.o $(OBJ)/ui/*.d
 	$(REMOVE) $(EXE)
+
+-include $(DEPS)
 
 info:
 	@echo Objects: $(OBJS)

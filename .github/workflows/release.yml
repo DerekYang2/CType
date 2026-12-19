@@ -1,0 +1,230 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - master
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Curated open-source .ttf fonts bundled in portable releases (easy to edit in one place).
+  # Excludes proprietary OS fonts (e.g. Calibri, Arial, Times New Roman, Segoe UI); CType
+  # automatically discovers whitelisted system fonts installed locally on Windows/Linux/macOS.
+  RELEASE_FONTS: >-
+    RobotoMono.ttf
+    JetBrainsMono.ttf
+    FiraCode.ttf
+    CascadiaMono.ttf
+    IBMPlexMono.ttf
+    SourceCodePro.ttf
+    Roboto.ttf
+    Ubuntu.ttf
+    LexendDeca.ttf
+    AtkinsonHyperlegible.ttf
+  # Curated sound packs bundled in portable releases (error.wav is always included).
+  RELEASE_SOUNDS: >-
+    nk_creams
+    typewriter
+    click
+    pop
+    osu
+
+jobs:
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 (MINGW64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            make
+            zip
+            mingw-w64-x86_64-gcc
+
+      - name: Build static Windows release binary
+        run: |
+          make -j"$(nproc)" release-build
+          ls -lh CType.exe
+
+      - name: Verify zero MinGW runtime DLL dependencies
+        run: |
+          objdump -p CType.exe | grep "DLL Name:"
+          if objdump -p CType.exe | grep -iE "libgcc|libstdc\+\+|libwinpthread"; then
+            echo "ERROR: Unexpected MinGW runtime DLL dependency found!"
+            exit 1
+          fi
+
+      - name: Package portable Windows archive (.zip)
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME}"
+          else
+            VER="${GITHUB_SHA::7}"
+          fi
+          ARCHIVE="CType-${VER}-windows-x64.zip"
+
+          rm -rf dist release-assets
+          mkdir -p dist/CType/fonts dist/CType/sounds dist/CType/themes dist/CType/languages dist/CType/data dist/CType/screenshots release-assets
+
+          cp CType.exe LICENSE dist/CType/
+
+          for f in ${RELEASE_FONTS}; do
+            cp "fonts/${f}" dist/CType/fonts/
+          done
+
+          cp sounds/error.wav dist/CType/sounds/
+          for s in ${RELEASE_SOUNDS}; do
+            cp -r "sounds/${s}" dist/CType/sounds/
+          done
+
+          cp themes/*.css themes/_list.json themes/_themes.json dist/CType/themes/
+          cp languages/*.json dist/CType/languages/
+
+          (cd dist && zip -9 -r "../release-assets/${ARCHIVE}" CType)
+          ls -lh "release-assets/${ARCHIVE}"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctype-windows-x64
+          path: release-assets/*.zip
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux (x64)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Raylib / X11 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libx11-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libgl1-mesa-dev \
+            libglu1-mesa-dev \
+            libasound2-dev
+
+      - name: Build Linux release binary
+        run: |
+          make -j"$(nproc)" release-build
+          chmod +x CType
+          ls -lh CType
+
+      - name: Verify dynamic libraries (static libstdc++/libgcc)
+        run: |
+          readelf -d CType | grep NEEDED
+          ldd CType
+          if readelf -d CType | grep NEEDED | grep -iE "libstdc\+\+|libgcc_s"; then
+            echo "ERROR: libstdc++ or libgcc_s should be statically linked!"
+            exit 1
+          fi
+
+      - name: Package portable Linux archive (.tar.gz)
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            VER="${GITHUB_REF_NAME}"
+          else
+            VER="${GITHUB_SHA::7}"
+          fi
+          ARCHIVE="CType-${VER}-linux-x64.tar.gz"
+
+          rm -rf dist release-assets
+          mkdir -p dist/CType/fonts dist/CType/sounds dist/CType/themes dist/CType/languages dist/CType/data dist/CType/screenshots release-assets
+
+          cp CType LICENSE dist/CType/
+          chmod +x dist/CType/CType
+
+          for f in ${RELEASE_FONTS}; do
+            cp "fonts/${f}" dist/CType/fonts/
+          done
+
+          cp sounds/error.wav dist/CType/sounds/
+          for s in ${RELEASE_SOUNDS}; do
+            cp -r "sounds/${s}" dist/CType/sounds/
+          done
+
+          cp themes/*.css themes/_list.json themes/_themes.json dist/CType/themes/
+          cp languages/*.json dist/CType/languages/
+
+          tar -czf "release-assets/${ARCHIVE}" -C dist CType
+          ls -lh "release-assets/${ARCHIVE}"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctype-linux-x64
+          path: release-assets/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Windows and Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd release-assets
+          sha256sum CType-*.zip CType-*.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "CType ${{ github.ref_name }}"
+          generate_release_notes: true
+          body: |
+            Portable builds for Windows (x64) and Linux (x64). All settings, personal bests, test history, screenshots, and custom assets stay inside the extracted `CType/` folder.
+
+            ## Windows (`CType-${{ github.ref_name }}-windows-x64.zip`)
+            Unzip `CType-${{ github.ref_name }}-windows-x64.zip` anywhere and run `CType/CType.exe`. No extra runtimes are required on Windows 10 or 11.
+
+            ## Linux (`CType-${{ github.ref_name }}-linux-x64.tar.gz`)
+            Extract and run:
+            ```bash
+            tar -xzf CType-${{ github.ref_name }}-linux-x64.tar.gz
+            cd CType
+            ./CType
+            ```
+            Requires standard X11, OpenGL, and ALSA runtime libraries (for example on Debian/Ubuntu: `sudo apt install libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6 libgl1 libasound2`).
+          files: |
+            release-assets/CType-*.zip
+            release-assets/CType-*.tar.gz
+            release-assets/SHA256SUMS.txt
