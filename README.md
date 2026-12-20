@@ -22,7 +22,7 @@
 ---
 
 ## About 
-A dependency free typing test application that aims to be a C++ implementation of Monkeytype. Contains the fundamental features including custom test settings, user settings, themes, dictionaries, fonts, sounds, screenshots, and various UI features including hovering hints, toggles, scrolling, interactive results graph, text input boxes, etc. Written from scratch in C++ with OpenGL drawing functions provided by [Raylib](https://github.com/raysan5/raylib) and a simple json parser provided by [RSJ](https://github.com/subh83/RSJp-cpp). As a result, executable runs without any setup on most Windows platforms as DLLs come with Windows 10 and 11. Linux is also supported with installation of a few libraries. The UI is written from scratch (see `src/ui`) and is thus unfortunately very custom to this project. 
+A dependency free typing test application that aims to be a C++ implementation of Monkeytype. Contains the fundamental features including custom test settings, user settings, themes, dictionaries, fonts, sounds, screenshots, and various UI features including hovering hints, toggles, scrolling, interactive results graph, text input boxes, etc. Written from scratch in C++ with OpenGL drawing functions provided by [Raylib](https://github.com/raysan5/raylib) and a simple json parser provided by [RSJ](https://github.com/subh83/RSJp-cpp). As a result, the executable runs without any setup on most Windows platforms as DLLs come with Windows 10 and 11. Linux is also fully supported (included out of the box on standard desktop distributions; minimal or headless environments require standard X11 and audio runtime libraries). The UI is written from scratch (see `src/ui`) and is thus unfortunately very custom to this project. 
 
 ## Behavior
 Test has similar behavior to Monkeytype: pressing space too early will jump to the next word, backspace is ignore if previous word is correctly typed, space is ignored if you haven't started the next word, etc. Test statistics are calculated as follows:
@@ -87,11 +87,12 @@ Note that you may use`make` instead of `mingw32-make`.
 
 ### Linux
 
-For Linux, libraries required by Raylib must be installed:  https://github.com/raysan5/raylib/wiki/Working-on-GNU-Linux. For example, on Ubuntu, run:
-```
+Linux is fully supported. Standard desktop distributions (Ubuntu, Fedora, Arch, Mint, etc.) include the required X11, OpenGL, and ALSA runtimes out of the box.
+
+If you are compiling from source or running on a minimal/headless environment, install Raylib's development dependencies:
+```bash
 sudo apt install libasound2-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev libglu1-mesa-dev libxcursor-dev libxinerama-dev
 ```
-Makefile commands are the same as that of windows.
 
 ## Running
 If you just want to try the application, visit https://github.com/DerekYang2/CType/releases for instructions. Download the zipped folder which contains the executable and proper folder structure. 
@@ -100,8 +101,6 @@ For Windows 10 and 11, the .exe file is standalone -- you should be able to dire
 
 ## Limitations
 - Only regular ASCII character support for now.
-- Screen scaling keeps a 1920x1080 ratio with black padding to fill the rest, possibly add custom ratio.
-- Ideally, there should have been a better layout management system for dynamic aspect ratio and screen scaling.
 
 ## License
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
